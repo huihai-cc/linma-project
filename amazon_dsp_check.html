@@ -123,6 +123,8 @@ header h1 { font-size:1.2rem; letter-spacing:1px; }
 #sc-main-table td.sc-exp > .sc-cell-body{height:auto;max-height:none;overflow:visible;}
 /* セル内の縦スクロールバーは細く（横スクロールは表側に任せる） */
 #sc-main-table .sc-cell-body{scrollbar-width:thin;}
+/* Template indentation between the value, badge and note must not generate lines. */
+#sc-main-table .sc-download-body{white-space:normal;}
 /* NO007: 固定した結果ヘッダーの下に表頭が潜り込まないよう、JS が top を補正する（既定 0） */
 #sc-main-table td[data-col-key],#sc-main-table td[data-sticky]{scroll-margin-top:calc(var(--qc-header-h,110px) + 150px);}
 /* NO007-FIX1: オーディエンス名セルの中国語サマリー／詳細 */
@@ -10117,6 +10119,7 @@ const visibleCols = activeCols.filter(col=>{
                     const confirmLabel=!skipReason&&result===null&&_isNullWithMeaningfulValue(col.key,dVal,cr&&cr.note)?'<span style="font-size:0.68rem;color:#856404;margin-left:4px;">要確認</span>':'';
                     const hideStyle=colHideStyle(col);
                     // NO007-FIX2: 完全なダウンロード名一覧と ID は詳細へ移す。下段は同じ高さの要約だけにする。
+                    const displayValue = dVal.replace(/\r\n?/g, '\n').replace(/\n(?:[^\S\n]*\n)+/g, '\n');
                     const audDlText = (col.key === 'Audience names' && !skipReason)
                         ? _audienceDlText(item, dVal) : '';
                     html+=`<td data-col-key="${col.key}"
@@ -10124,7 +10127,7 @@ const visibleCols = activeCols.filter(col=>{
                                vertical-align:middle;height:${SC_ROW_HEIGHT}px;overflow:hidden;
                                ${col.key==='Audience names'?'white-space:pre-line;text-overflow:clip;':'white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;text-overflow:clip;'}text-align:left !important;${hideStyle}"
                         title="${esc(audDlText || [dVal, _getLocationExcludingNote(item,col.key,dVal)].filter(Boolean).join('\n'))}"
-                        ondblclick="this.classList.toggle('sc-exp')"><div class="sc-cell-body"><span style="font-size:0.73rem;text-align:left;display:block;${skipReason?'color:#2c3e50':effectiveResult===false?'color:#c0392b;font-weight:bold':effectiveResult===true?'color:#333':(LOCATION_EXCLUDING_KEYS.has(col.key)&&!_isNullWithMeaningfulValue(col.key,dVal))?'color:#333':'color:#856404'};">${audDlText || (dispD||dVal) || '<span style="color:#ccc;">—</span>'}${(result===false&&locNote)?`<span style="display:block;font-size:0.66rem;color:#922b21;margin-top:2px;" title="${esc(locNote)}">↳ ${esc(locNote.slice(0,90))}</span>`:''}</span>
+                        ondblclick="this.classList.toggle('sc-exp')"><div class="sc-cell-body sc-download-body"><span style="font-size:0.73rem;text-align:left;display:block;white-space:pre-wrap;${skipReason?'color:#2c3e50':effectiveResult===false?'color:#c0392b;font-weight:bold':effectiveResult===true?'color:#333':(LOCATION_EXCLUDING_KEYS.has(col.key)&&!_isNullWithMeaningfulValue(col.key,dVal))?'color:#333':'color:#856404'};">${audDlText || dispD || esc(displayValue) || '<span style="color:#ccc;">—</span>'}${(result===false&&locNote)?`<span style="display:block;font-size:0.66rem;color:#922b21;margin-top:2px;" title="${esc(locNote)}">↳ ${esc(locNote.slice(0,90))}</span>`:''}</span>
                         ${skipLabel || confirmLabel}
                         ${(()=>{
     // NO007: 上段のサマリー／詳細で示すため、オーディエンス名の生の差異文は重ねて出さない

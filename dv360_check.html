@@ -72,7 +72,21 @@ header h1{font-size:1.15rem;letter-spacing:1px;white-space:nowrap;}
 .dv-unified-role-badge.manual{background:#8e44ad;}
 .dv-unified-role-badge.pending{background:#e67e22;}
 .dv-unified-reason{color:#a04000;font-size:0.72rem;margin:2px 0 0 28px;line-height:1.4;}
-.dv-unified-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:9px;}
+.dv-unified-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:0 20px 8px;}
+.dv-unified-actions[hidden]{display:none;}
+.dv-workspace:has(.result-table-wrap.show){padding-bottom:clamp(48px,7vh,80px);}
+@media(min-width:1000px){
+  .dv-workspace{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);}
+  .dv-workspace > *{grid-column:1 / -1;min-width:0;}
+  .dv-workspace > .dv-upload-files{grid-area:1 / 1 / 5 / 2;}
+  .dv-workspace .dv-unified-upload-section{max-width:none;}
+  .dv-workspace > .dv-unified-actions{grid-area:1 / 2;padding:16px 20px 6px 0;align-self:start;}
+  .dv-workspace > .control-bar{grid-area:2 / 2;background:transparent;border:0;padding:6px 20px 6px 0;align-self:start;}
+  .dv-workspace > .progress-bar{grid-area:3 / 2;margin:4px 20px 4px 0;}
+  .dv-workspace > .dv-result-header{grid-area:4 / 2;align-self:start;margin:6px 20px 8px 0;border-radius:8px;}
+  /* 右列に移した結果ヘッダー分のオフセットは吸頂表には不要（空白帯が出るため） */
+  .dv-workspace > #result-table-wrap.show{top:var(--qc-header-h,110px);}
+}
 .dv-unified-actions .btn{font-size:0.76rem;}
 .dv-unified-actions .btn-secondary{background:#95a5a6;color:#fff;}
 .dv-unified-actions .btn-secondary:hover{background:#7f8c8d;}
@@ -430,6 +444,8 @@ body.dv-column-resizing{cursor:col-resize;user-select:none;}
 </div>
 <div id="encoding-warning" class="encoding-warning" role="status" aria-live="polite"></div>
 
+<div class="dv-workspace">
+<div class="dv-upload-files">
 <!-- Upload Zone (Unified Adapter; legacy two-zone upload remains available) -->
 <div id="dv-unified-upload-section" class="dv-unified-upload-section">
   <div id="dv-unified-drop-zone" class="dv-unified-drop-zone">
@@ -440,9 +456,6 @@ body.dv-column-resizing{cursor:col-resize;user-select:none;}
   </div>
   <div id="dv-unified-status" class="dv-unified-status" role="status" aria-live="polite"></div>
   <div id="dv-unified-file-list" class="dv-unified-file-list"></div>
-  <div class="dv-unified-actions">
-    <button type="button" class="btn btn-secondary" id="dv-manual-upload-toggle" onclick="dvShowLegacyUploadMode()">手動アップロードモード</button>
-  </div>
 </div>
 
 <div id="dv-legacy-upload-section" class="upload-section" style="display:none;">
@@ -472,6 +485,11 @@ body.dv-column-resizing{cursor:col-resize;user-select:none;}
     </div>
   </div>
 </div>
+
+</div><!-- .dv-upload-files -->
+<div class="dv-unified-actions">
+    <button type="button" class="btn btn-secondary" id="dv-manual-upload-toggle" onclick="dvShowLegacyUploadMode()">手動アップロードモード</button>
+  </div>
 
 <!-- Controls -->
 <div id="control-bar" class="control-bar">
@@ -576,6 +594,8 @@ body.dv-column-resizing{cursor:col-resize;user-select:none;}
 <div id="result-summary" class="result-summary" style="display:none;margin:12px 20px 0;background:#f8f9fa;border:1px dashed #3498db;border-radius:8px;padding:10px 16px;font-size:0.8rem;color:#2c3e50;">
   <span style="font-weight:bold;">💡 操作提示：</span>点击下方任意节点可查看 <span style="color:#2980b9;">设定表</span> vs <span style="color:#e67e22;">下载数据</span> 的字段级比对结果。比較結果：✅一致  ❌不一致  ⚠需確認  ⬜未匹配
 </div>
+
+</div><!-- .dv-workspace -->
 
 <!-- ========== SCRIPTS ========== -->
 <script src="jszip.min.js"></script>
@@ -2509,6 +2529,7 @@ function dvRemoveUnifiedFile(index){
 function dvShowLegacyUploadMode(){
   dvUnifiedMode=false;
   if(dvUnifiedUploadSection) dvUnifiedUploadSection.style.display='none';
+  document.querySelector('.dv-unified-actions').hidden=true;
   if(dvLegacyUploadSection) dvLegacyUploadSection.style.display='block';
   dvSettingFiles=[];dvDownloadFiles=[];
   dvUpdateControls();
@@ -2517,6 +2538,7 @@ function dvShowLegacyUploadMode(){
 function dvShowUnifiedUploadMode(){
   dvUnifiedMode=true;
   if(dvUnifiedUploadSection) dvUnifiedUploadSection.style.display='block';
+  document.querySelector('.dv-unified-actions').hidden=false;
   if(dvLegacyUploadSection) dvLegacyUploadSection.style.display='none';
   dvSettingFiles=[];dvDownloadFiles=[];
   dvRenderFileList('setting');dvRenderFileList('download');
@@ -11786,6 +11808,7 @@ window.resetAll=function(){
   dvUnifiedClassifications=[];
   dvUnifiedMode=true;
   if(dvUnifiedUploadSection) dvUnifiedUploadSection.style.display='block';
+  document.querySelector('.dv-unified-actions').hidden=false;
   if(dvLegacyUploadSection) dvLegacyUploadSection.style.display='none';
   mediaType='';treeRoots=[];allComparisonData=null;
   selectedNodeId=null;statusFilter='all';currentLevel='CP';
