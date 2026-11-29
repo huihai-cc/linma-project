@@ -5,7 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-const allowed = /^(?:[^/]+\.(?:html|js|css|png)|assets\/brand\/huihai-logo\.png)$/;
+const allowed = /^(?:[^/]+\.(?:html|js|css|png|ico)|assets\/brand\/huihai-logo\.png)$/;
 const forbidden = /(?:candidate|\.sealed|(?:^|\/)(?:docs|tests|scripts|data|plans|gas_candidate|node_modules|public|\.git)(?:\/|$))/i;
 function filesIn(dir) {
   if (!fs.existsSync(dir)) return [];

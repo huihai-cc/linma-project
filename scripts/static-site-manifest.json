@@ -15,17 +15,17 @@
     {
       "path": "3ka_check_tool.html",
       "source": "workspace",
-      "sha256": "e823387a854af0c71b7361b76ad8214ca8fa12627a6a1e26e7015bcb383cc43d"
+      "sha256": "d4bf91ba7ecdef084bcef6c3f6d4d0fcfd9e999e09521315aed85c59b9d41f23"
     },
     {
       "path": "3ka_remaining_task.html",
       "source": "workspace",
-      "sha256": "b94248c3cd41fd6399b1e06520238f9c229f08fdcc4ed6517703d0b4eb13d896"
+      "sha256": "5ea505088b16e072e78e01f529b6aae6ee8c1537a4494e701d98c903e1ba0d91"
     },
     {
       "path": "amazon_dsp_check.html",
       "source": "workspace",
-      "sha256": "12827edf3bea9e52266de6ae37a82fcd90e569300df1abb6d12f341ae154de6a"
+      "sha256": "fc676380887470e2a3f18df68858a556ee5133d560a5da8f6036bb87f9306592"
     },
     {
       "path": "assets/brand/huihai-logo.png",
@@ -35,12 +35,12 @@
     {
       "path": "bpo_weekly_report_malin.html",
       "source": "workspace",
-      "sha256": "e3400289486b5436388245103f9503066cc4ecf8c67c9884f383038d1200bebd"
+      "sha256": "7a956ef72841c99d7b64edfea4d7862a21c1f2bc4a8fa7a91a5ad214d22ecf5d"
     },
     {
       "path": "dv360_check.html",
       "source": "workspace",
-      "sha256": "68b3d696ec6bac6d9186201c7ee2b2a7bbd5fbcb9a6e1a4c55776a068d6e10b3"
+      "sha256": "eea43d295eebec7391599154cb86063bf19af4e2e15a2cd73faf5703ea3db636"
     },
     {
       "path": "encoding.min.js",
@@ -50,17 +50,17 @@
     {
       "path": "excel_clean.html",
       "source": "workspace",
-      "sha256": "909e7cbcc233146d86a998e8124c9535895ee7355fe10cd2688a5f783225804b"
+      "sha256": "d08ff3d1fac9e62dcd8b794edcabb768016ada933408e4ca6b8fbe1a823aabad"
     },
     {
       "path": "excel_compare.html",
       "source": "workspace",
-      "sha256": "a9cd92ed0d6dae31321cbb0393a4c4f7aca5d072ce4c601bd2ef19e949fd1111"
+      "sha256": "a669afd8d105bf5f88ad95049c8149b8f1d1d83497dd0e2a9e7080f3f3bd4a53"
     },
     {
       "path": "excel_formula_cleaner.html",
       "source": "workspace",
-      "sha256": "0dc30b76e9dfecfa95a5c8a8f78f538005afd7025e82a36ffec01c6bef822ff0"
+      "sha256": "bd313da0b8b8b4efb0329ca6380b63293a7bf3ae8a759aba0aaecdd4c0496541"
     },
     {
       "path": "excel_formula_cleaner_worker.js",
@@ -70,12 +70,12 @@
     {
       "path": "image_compare.html",
       "source": "workspace",
-      "sha256": "43b06d8ea74829cb520648fddd84856e36f624f59ac09875c44619608f6f8887"
+      "sha256": "ea1afbc799cdba2869f430907664deb7379cecc27bf41e67ca18644beca1d2c8"
     },
     {
       "path": "index.html",
       "source": "workspace",
-      "sha256": "010aff4201ebbfebb3e672e531a4b5a45f2f97c693d2082ef3423787e6ed5b3e"
+      "sha256": "67af0d147bdedf43b9a83cfab22e02124d4a77a4ac717da2dc3593106efa2256"
     },
     {
       "path": "jszip.min.js",
@@ -85,7 +85,7 @@
     {
       "path": "manuscript_array_generator.html",
       "source": "workspace",
-      "sha256": "02eca33c2ce9eaf8016221b8434270737deb0aee5dd6f11baaf5f4f178e12a17"
+      "sha256": "59279512ab20c2465ef25cc0f16e7c9e39ae1a6ba03a6acb8d5eb98f25d790ee"
     },
     {
       "path": "manuscript_array_logic.js",
@@ -125,7 +125,7 @@
     {
       "path": "region_check.html",
       "source": "workspace",
-      "sha256": "2ebdc6dd176fe02b454e9aa1d78c856acb935ca456fcde406aa8a7333eb3f401"
+      "sha256": "5d279fc23b83b62c54963ebf6ff960822ce14b27dc992ba44812bf41b5d99c10"
     },
     {
       "path": "tool_logos.js",
@@ -135,22 +135,22 @@
     {
       "path": "tools_text.html",
       "source": "workspace",
-      "sha256": "015049fddd6b941f848d1aa7c2232a2ce5cf6ddd5369600dfbd61ac0a346a961"
+      "sha256": "0f233d1daa752f61195e02b50f6c1925870f3bde71e8bacfde1a3eacbc2ab7a7"
     },
     {
       "path": "tver_check.html",
       "source": "workspace",
-      "sha256": "9548006583a7768a4ed775e8124e7a99854bdc8e2b8c5031b782c8e53f49afb0"
+      "sha256": "238de9e88a14c37f359800f964ee530804e998ade5e2aeb9530fdc2733656118"
     },
     {
       "path": "upload.html",
       "source": "workspace",
-      "sha256": "4a441ad77ab04a4cb3253e0038b94359759de272bcb4464c29decd2432753848"
+      "sha256": "76eada86a986481e5f575791c18849dd131724c98a0b39106e931e2564df1d8b"
     },
     {
       "path": "usage_dashboard.html",
       "source": "workspace",
-      "sha256": "0f7b37f8952cde6c3d0477facba2aa48976ca7fe17202210a4e297dc97ab7fcb"
+      "sha256": "9616344ef7567127bdb20547aba95dc94ff895f1e9e15d4c2196b50ef48e8711"
     },
     {
       "path": "usage_dashboard_logic.js",
@@ -160,7 +160,7 @@
     {
       "path": "workbench_concept.html",
       "source": "workspace",
-      "sha256": "682ec5916e2bae6126bc47b3e9e2fa42f4ffd4c164d25e618185b57f29b42f89"
+      "sha256": "46e70a086f715d988509a3f8b197b7160a3510258452a9d5e9cfac03c78508a2"
     },
     {
       "path": "xlsx-0.20.3.full.min.js",
@@ -175,12 +175,12 @@
     {
       "path": "yomiko_kanri.html",
       "source": "workspace",
-      "sha256": "0162c35e28eb04c9530d521ee855fcb9cef28650737978a572e0754e6bea841c"
+      "sha256": "0495219057213068766b0e8894cbda87e3b934a46a1f02656aa737f8e3993e44"
     },
     {
       "path": "ターゲット推薦ツール 2.html",
       "source": "workspace",
-      "sha256": "88b96b2694f6b6b2397db237cecd7531928cd9569b0d0c0cdf59ed27ffc705c2"
+      "sha256": "9c6d30ac061ac943d2d88a5adc074a263b8c8bede78bf136cb73aeccd8a46552"
     },
     {
       "path": "case_analysis_logic.js",
@@ -190,17 +190,32 @@
     {
       "path": "tvpr_check.html",
       "source": "workspace",
-      "sha256": "ac8cc872dfd568ba1c9ff840cbb8ecb426cf3819cb0fc3afb2997423f6ee855d"
+      "sha256": "4397b8daccb24806f3e123682275cc601e364b218611e64988ee2486316a4bd7"
     },
     {
       "path": "suntory_utm_check.html",
       "source": "workspace",
-      "sha256": "ee4414da5025e0217e4a2e49b49628f396ee5267b63f83f75cde96a42c4652d0"
+      "sha256": "129e1ee1094120e3db38ae426e25778824990e8a7932ff1d2d5bd9b8a62c933f"
     },
     {
       "path": "tl_meta_report.html",
       "source": "workspace",
-      "sha256": "4c765f0e34a996c879ae6aef28dd08a6e8ebe35fa2f669186821e51afb852867"
+      "sha256": "ae092662b831ec7ec20b4a5f93543501d8cc0ecd183ac5679abc83b219225858"
+    },
+    {
+      "path": "apple-touch-icon.png",
+      "source": "workspace",
+      "sha256": "8edb8d259a12cdcec97c523cde5a279c535489d51522a78ebe84db1b96e65364"
+    },
+    {
+      "path": "favicon-32x32.png",
+      "source": "workspace",
+      "sha256": "0d615c021c3aaf79f888aa348727003f427b6d80702626345bc08ca000296b08"
+    },
+    {
+      "path": "favicon.ico",
+      "source": "workspace",
+      "sha256": "1e9cd31f27920b5b18b056f4383dbf3d269bf2506180e33a31cc445726131cad"
     }
   ]
 }
