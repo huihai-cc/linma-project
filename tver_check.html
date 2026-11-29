@@ -1712,6 +1712,21 @@
       ruleBasis, comparable:canonicalValue!==null && !reason, reason:reason || null };
   }
 
+  // NO003: アンケート開始日は「文字列 yyyy/mm/dd」と「Excel シリアル値（書式なし数値）」の両方がある。
+  // 数値セルは表示書式に依存せず日付へ解決する（Excel 1900 年系の閏年ずれを含めて換算）。
+  function tverSettingDateParts(rawValue){
+    const text=String(rawValue ?? '').trim();
+    if(!text) return null;
+    const literal=text.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+    if(literal) return literal;
+    const serial=text.match(/^(\d{5})(?:\.\d+)?$/);
+    if(!serial) return null;
+    const date=new Date(Date.UTC(1899,11,30)+Number(serial[1])*86400000);
+    const y=date.getUTCFullYear(),m=date.getUTCMonth()+1,d=date.getUTCDate();
+    if(!isValidCalendarDate(y,m,d)) return null;
+    return [text,String(y),String(m).padStart(2,'0'),String(d).padStart(2,'0')];
+  }
+
   function appendTverSurveySpModel(model, rows, fileName, sheetName, businessHeaderIndex){
     const section=locateSection(rows, 'TVerSurvey');
     if(!section) return;
@@ -1745,9 +1760,21 @@
       if(tap.value==='あり' || enabled.value==='あり') issue('SURVEY_ENABLE_OR_VERSION_UNCONFIRMED',[...enabled.sources,...tap.sources]);
       return;
     }
+    // FIX1-C: SP 調査の存在が確認できた時点で完全性スロットを作る（BLS CP が生成できなくても
+    // 完全性ゲートが沈黙しないようにする）。計画数は取得でき次第埋める。
+    model.surveyCompleteness={
+      businessType:'survey-sp',parentKey:null,parentKeys:[],
+      expected:null,generated:{campaigns:0,contact:0,noncontact:0},
+      stage:'SURVEY_ENABLED',blocked:null,
+      sources:uniqueSourceRefs([...enabled.sources,...tap.sources]),source:null,
+    };
+    const block=(code,refs)=>{
+      issue(code,refs);
+      model.surveyCompleteness.blocked=code;
+    };
     const tapRow=tap.found[0];
     const sp=scan('SP',tapRow.r+1,newEnd).filter(({r,c})=>String((rows[r] || [])[c+1]).trim()==='接触者');
-    if(sp.length!==1){ issue('SURVEY_SP_DEVICE_OR_ROLE_UNCONFIRMED',tap.sources); return; }
+    if(sp.length!==1){ block('SURVEY_SP_DEVICE_OR_ROLE_UNCONFIRMED',tap.sources); return; }
     const spSource=cell(sp[0].r,sp[0].c,'Survey Device');
     const cpPlan=pair('CPN',section.rowIndex+1,newEnd);
     const contactPlan=pair('接触者ADG',section.rowIndex+1,newEnd);
@@ -1758,27 +1785,53 @@
       const value=Number(match[1]);
       return Number.isSafeInteger(value) ? value : null;
     };
+    // FIX1-C: 計画本数が読めた時点で「期待対象」を確定（以降の失敗も期待値つきで可視化できる）。
+    model.surveyCompleteness.expected={campaigns:count(cpPlan),contact:count(contactPlan),noncontact:count(noncontactPlan)};
+    model.surveyCompleteness.stage='PLAN_PARSED';
+    model.surveyCompleteness.sources=uniqueSourceRefs([...model.surveyCompleteness.sources,...cpPlan.sources,...contactPlan.sources,...noncontactPlan.sources]);
+    model.surveyCompleteness.source=noncontactPlan.sources[0] || null;
     if(count(cpPlan)!==1 || count(contactPlan)!==1 || !(count(noncontactPlan)>0)){
-      issue('SURVEY_PLAN_COUNTS_OR_MAPPING_UNCONFIRMED',[...cpPlan.sources,...contactPlan.sources,...noncontactPlan.sources]); return;
+      block('SURVEY_PLAN_COUNTS_OR_MAPPING_UNCONFIRMED',[...cpPlan.sources,...contactPlan.sources,...noncontactPlan.sources]); return;
     }
     const start=pair('アンケート開始日',section.rowIndex+1,newEnd);
-    const date=start.value && start.value.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
-    if(!date || !isValidCalendarDate(Number(date[1]),Number(date[2]),Number(date[3]))){ issue('SURVEY_START_DATE_UNCONFIRMED',start.sources); return; }
+    const date=tverSettingDateParts(start.value);
+    if(!date || !isValidCalendarDate(Number(date[1]),Number(date[2]),Number(date[3]))){ block('SURVEY_START_DATE_UNCONFIRMED',start.sources); return; }
     const y=Number(date[1]),m=Number(date[2]),d=Number(date[3]),pad=n=>String(n).padStart(2,'0');
     const endYear=y+Math.floor((m+2)/12),endMonth=(m+2)%12+1;
-    if(!isValidCalendarDate(endYear,endMonth,d)){ issue('SURVEY_MONTH_END_POLICY_REQUIRED',start.sources); return; }
+    if(!isValidCalendarDate(endYear,endMonth,d)){ block('SURVEY_MONTH_END_POLICY_REQUIRED',start.sources); return; }
     const startDate=`${y}/${pad(m)}/${pad(d)}`,endDate=`${endYear}/${pad(endMonth)}/${pad(d)}`;
     const stamp=`${String(y).slice(-2)}${pad(m)}${pad(d)}`,endStamp=`${pad(endMonth)}${pad(d)}`;
-    const parentHint=pair('BLSキャンペーン名',section.rowIndex+1,newEnd);
-    const surveyName=pair('アンケート名',section.rowIndex+1,newEnd);
+    // NO003: ▼SP用ブロック（シナリオ／VAST／BLSキャンペーン名）は旧システム区分より下に置かれる
+    // テンプレートがある。旧システム行を走査上限にすると BLS 実体が取得できず、BLS CP/ADG/AD が
+    // 一切生成されない（全項目が「対象」要確認になる）。ブロック位置はセクション内で可変なので
+    // セクション末尾まで走査し、値の一意性は下の既存ガードで判定する。
+    const parentHint=pair('BLSキャンペーン名',section.rowIndex+1,section.endRowIndex);
+    const surveyName=pair('アンケート名',section.rowIndex+1,section.endRowIndex);
     if((parentHint.found.length && parentHint.value===null) || (surveyName.found.length && surveyName.value===null)){
-      issue('SURVEY_NAME_OR_PARENT_SOURCE_CONFLICT',[...parentHint.sources,...surveyName.sources]); return;
+      block('SURVEY_NAME_OR_PARENT_SOURCE_CONFLICT',[...parentHint.sources,...surveyName.sources]); return;
     }
     const ordinary=model.campaigns.filter(e=>!e.businessType);
     const parents=ordinary.filter(e=>!parentHint.value ? ordinary.length===1 :
       parentHint.value===`${e.fields.campaignName}_${stamp}` || parentHint.value===`【BLS】${e.fields.campaignName}_SP_${stamp}-${endStamp}`);
-    if(parents.length!==1){ issue('SURVEY_PARENT_CAMPAIGN_NOT_UNIQUE',parentHint.sources); return; }
+    // NO003: 1つの発注CPN名が CPN訴求違いで複数CPに分かれるテンプレートがある。
+    // BLSキャンペーン名は「発注CPN名_開始日」で指定されるため、候補CPの CPN名が全て同一なら
+    // サーベイ対象スコープとして一意に扱う（CPN訴求/予算の違いは親子関係を壊さない）。
+    // CPN名が割れる場合・候補ゼロは従来どおり要確認。
+    const parentNames=[...new Set(parents.map(e=>String(e.fields && e.fields.campaignName || '')))];
+    if(!parents.length || parentNames.length!==1){ block('SURVEY_PARENT_CAMPAIGN_NOT_UNIQUE',parentHint.sources); return; }
     const parent=parents[0];
+    const parentKeys=parents.map(e=>e.key);
+    model.surveyCompleteness.parentKey=parent.key;
+    model.surveyCompleteness.parentKeys=[...parentKeys];
+    model.surveyCompleteness.stage='PARENT_RESOLVED';
+    // 派生元GPの選定：同一ターゲティング番号に複数GPがある場合、SP(android/ios)を含むGPを採る。
+    // 設定表のデバイスのみで判定し、CSV 実値からは逆算しない。一意に決まらない場合は要確認。
+    // FIX1-A: SP 調査の派生元になり得るのは「SP を含むことが確認できた普通ADG」だけ。
+    // 唯一の候補でも CTV/PC/設備未知なら採用しない（既定 fallback を廃止）。複数該当も推測しない。
+    const pickSpCapable=list=>{
+      const spCapable=list.filter(g=>resolveTverGpSurveyDeviceScope(g).state==='sp');
+      return spCapable.length===1 ? spCapable[0] : null;
+    };
     const cpName=`【BLS】${parent.fields.campaignName}${surveyName.value ? '_'+surveyName.value : ''}_SP_${stamp}-${endStamp}`;
     const planSources=uniqueSourceRefs([...enabled.sources,...tap.sources,spSource,...start.sources,...cpPlan.sources,...parentHint.sources,parent.sourceRefs.campaignName]);
     const nc=noncontactPlan.found[0],referenceSource=cell(nc.r,nc.c+2,'Survey Targeting references');
@@ -1788,11 +1841,20 @@
       return parsed ? {number:canonicalizeTverTargetingNumber(parsed[1]),expansion:parsed[2] || null} : null;
     });
     if(!referenceText){
-      const sourceGroups=model.adGroups.filter(g=>g.parentKey===parent.key && !g.businessType);
-      const targets=sourceGroups.map(g=>({gp:g,number:canonicalizeTverTargetingNumber(g.fields && g.fields.targetingNumber)}));
+      const sourceGroups=model.adGroups.filter(g=>parentKeys.includes(g.parentKey) && !g.businessType);
+      // 参照セルが空の場合のみ、通常GPのターゲティング番号から派生元を推定する（番号ごとに一意）。
+      const groupsByNumber=new Map();
+      sourceGroups.forEach(g=>{
+        const number=canonicalizeTverTargetingNumber(g.fields && g.fields.targetingNumber);
+        if(!number) return;
+        const list=groupsByNumber.get(number) || [];
+        list.push(g);
+        groupsByNumber.set(number,list);
+      });
+      const targets=[...groupsByNumber.keys()].sort().map(number=>({gp:pickSpCapable(groupsByNumber.get(number)),number}));
       const numbers=targets.map(target=>target.number);
-      if(targets.length!==count(noncontactPlan) || numbers.some(number=>!number) || new Set(numbers).size!==numbers.length){
-        issue('SURVEY_TARGETING_REFERENCE_OR_COUNT_UNCONFIRMED',[referenceSource,...noncontactPlan.sources,...sourceGroups.map(g=>g.sourceRefs && g.sourceRefs.targetingNumber)]); return;
+      if(targets.length!==count(noncontactPlan) || numbers.some(number=>!number) || targets.some(target=>!target.gp) || new Set(numbers).size!==numbers.length){
+        block('SURVEY_TARGETING_REFERENCE_OR_COUNT_UNCONFIRMED',[referenceSource,...noncontactPlan.sources,...sourceGroups.map(g=>g.sourceRefs && g.sourceRefs.targetingNumber)]); return;
       }
       references=targets.map(({gp,number})=>{
         const dmp=resolveSettingOperationalTargetingForComparison(gp,'dmp_segment');
@@ -1803,14 +1865,18 @@
       });
     }
     if(references.some(r=>!r) || references.length!==count(noncontactPlan) || new Set(references.map(r=>r.number)).size!==references.length){
-      issue('SURVEY_TARGETING_REFERENCE_OR_COUNT_UNCONFIRMED',[referenceSource,...noncontactPlan.sources]); return;
+      block('SURVEY_TARGETING_REFERENCE_OR_COUNT_UNCONFIRMED',[referenceSource,...noncontactPlan.sources]); return;
     }
+    // NO003: 同一ターゲティング番号に SPPC/CTV など複数GPが存在する場合、SP調査の派生元は
+    // 「SP（android/ios）を含む」GPだけ。判定は設定表のデバイス（row-level/リスト）のみで行い、
+    // CSV の実値からは逆算しない。SP を含む候補が一意に決まらない場合は従来どおり要確認に残す。
     const branchRefs=references.map(ref=>{
-      const candidates=model.adGroups.filter(g=>g.parentKey===parent.key && canonicalizeTverTargetingNumber(g.fields.targetingNumber)===ref.number);
-      const gp=candidates.length===1 ? candidates[0] : null;
+      const sameNumber=model.adGroups.filter(g=>parentKeys.includes(g.parentKey) && canonicalizeTverTargetingNumber(g.fields.targetingNumber)===ref.number);
+      const gp=pickSpCapable(sameNumber);
       return { ...ref, gp, targetSources:uniqueSourceRefs([...(ref.targetSources || []),gp && gp.sourceRefs && gp.sourceRefs.targetingNumber]) };
     });
-    if(branchRefs.some(ref=>!ref.gp)) { issue('SURVEY_TARGETING_PARENT_REFERENCE_NOT_UNIQUE',[referenceSource]); return; }
+    // FIX1-A/C: 派生元が「SP を含む普通ADG」に一意確定できない場合は、理由を明示して中断する。
+    if(branchRefs.some(ref=>!ref.gp)) { block('SURVEY_SP_SOURCE_GP_NOT_UNIQUE',[referenceSource,...branchRefs.flatMap(ref=>ref.targetSources || [])]); return; }
     const namedBranches=branchRefs.map(branch=>{
       const dmp=resolveSettingOperationalTargetingForComparison(branch.gp,'dmp_segment');
       const dmpBusiness=tverA173SettingSources(branch.gp,'dmp_segment').some(source=>{
@@ -1825,12 +1891,12 @@
     const uniqueLabels=labels.every(Boolean) && new Set(labels).size===labels.length;
     const branchNamingUnambiguous=namedBranches.length<=1 || dmpBranches.length===1 && nonDmpBranches.length===1 || uniqueLabels;
     if(!branchNamingUnambiguous){
-      issue('SURVEY_BRANCH_NAME_SOURCE_MISSING',[referenceSource,...namedBranches.flatMap(branch=>branch.targetSources)]); return;
+      block('SURVEY_BRANCH_NAME_SOURCE_MISSING',[referenceSource,...namedBranches.flatMap(branch=>branch.targetSources)]); return;
     }
-    const scenarioRows=scan('シナリオ',tapRow.r+1,newEnd);
+    const scenarioRows=scan('シナリオ',tapRow.r+1,section.endRowIndex);
     const segmentSources=scenarioRows.map(({r,c})=>cell(r,c+2,'Survey contact segment ID'));
     const segmentIds=[...new Set(segmentSources.map(s=>String(s.rawValue).trim()))];
-    if(segmentIds.length!==1 || !isValidTverId(segmentIds[0])) { issue('SURVEY_CONTACT_SEGMENT_UNCONFIRMED',segmentSources); return; }
+    if(segmentIds.length!==1 || !isValidTverId(segmentIds[0])) { block('SURVEY_CONTACT_SEGMENT_UNCONFIRMED',segmentSources); return; }
     const segmentId=segmentIds[0];
     const rule=(field,value,page)=>tverSurveyContract(value,value,[tverSurveyRuleSource(field,value,page),...planSources],`TVER_SURVEY_SP_${field}`);
     const contracts={
@@ -1843,17 +1909,57 @@
     const cp={key:`survey-sp-campaign:${parent.key}|${stamp}`,level:'Campaign',businessType:'survey-sp',expectedName:cpName,
       surveyContracts:contracts,fields:{campaignName:cpName,startDateTime:contracts.start_datetime.rawValue,endDateTime:contracts.end_datetime.rawValue,campaignBudget:'90000',initialDailyBudget:'1000'},
       sourceRefs:{campaignName:parent.sourceRefs.campaignName},sourceEvidence:{fields:{}},surveyParentKey:parent.key,
-      applicability:{cv_point:'out-of-scope:TVER_FIX4_B_USER_DECISION'},nameRuleId:'TVER_SURVEY_SP_P57'};
+      surveyParentKeys:[...parentKeys],applicability:{cv_point:'out-of-scope:TVER_FIX4_B_USER_DECISION'},nameRuleId:'TVER_SURVEY_SP_P57'};
     model.campaigns.push(cp);
+    // FIX1-B: その他設定(ADG)「BLS用のADGのASR：…」は業務指示であり、CSV 実値ではなく設定表原文から
+    // 期待値を作る。状態を4つに分離し、解析不能・矛盾のときは既定値(D E F)へ退避しない（要確認）。
+    //   ABSENT  … 指示が存在しない（この場合だけ歴史既定値を使える）
+    //   VALID   … 解析成功かつ適用範囲が一意
+    //   INVALID … 指示は存在するが解析不能（不正範囲・重複メンバー・値なし）
+    //   CONFLICT… 有効な指示が複数存在し、適用対象を設定表から確定できない
+    const blsAsrState=(()=>{
+      // NO005-FINAL: 同一セル内に「BLS用のADGのASR」が複数行ある場合がある。
+      // 正規表現の最初の 1 件だけを見ると 2 件目以降を取り落とすため、
+      // 既存の指示パーサ（parseTverOtherSettingsInstructions）で全件取得して判定する。
+      const entries=[];
+      const numbers=[...new Set(namedBranches.map(branch=>branch.number).filter(Boolean))];
+      numbers.forEach(number=>{
+        const record=model.sourceIndex.targetingByNumber[number];
+        const field=record && record.rawFields && record.rawFields['その他設定(ADG)'];
+        ((field && field.slots) || []).forEach(slot=>{
+          const source=slot && slot.source;
+          const parsed=parseTverOtherSettingsInstructions(source && source.rawValue);
+          parsed.known.filter(item=>item.kind==='bls_asr').forEach(item=>{
+            const rawValue=String(item.raw ?? '').replace(/^BLS用のADGのASR\s*[:：=]\s*/i,'').trim();
+            entries.push({rawValue,canonical:item.value || null,duplicate:Boolean(item.duplicate),raw:String(item.raw ?? ''),source});
+          });
+        });
+      });
+      const sources=uniqueSourceRefs(entries.map(item=>item.source));
+      const displayText=entries.map(item=>item.raw).filter(Boolean).join(' | ');
+      if(!entries.length) return {status:'ABSENT',entries:[],sources:[],displayText:''};
+      // 値なし・解析不能（不正範囲／重複メンバー）が 1 件でもあれば INVALID。既定値へ退避しない。
+      if(entries.some(item=>!item.canonical || item.duplicate)) return {status:'INVALID',entries,sources,displayText};
+      const canonicals=[...new Set(entries.map(item=>item.canonical))];
+      if(canonicals.length!==1) return {status:'CONFLICT',entries,sources,displayText};
+      const first=entries.find(item=>item.canonical===canonicals[0]);
+      return {status:'VALID',raw:first.rawValue,canonical:canonicals[0],entries,sources,displayText};
+    })();
     const roles=[{role:'contact',gp:null},...namedBranches.map(branch=>({...branch,role:'noncontact'}))];
     roles.forEach((branch,index)=>{
       const contact=branch.role==='contact',normal=branch.gp;
       const demographic=!contact && resolveSettingTargetingForComparison(normal,'demography');
-      const suffix=contact ? '接触者' : '非接触者'+(namedBranches.length>1
-        ? dmpBranches.length===1 && nonDmpBranches.length===1 ? (branch.hasDmp ? '_DMP' : '')
-          : '_'+branch.label
-        : '');
+      // NO003: 非接触者ADG名の語順は現場テンプレートで揺れる（…_非接触者_DMP / …_DMP_非接触者）。
+      // 設定表だけでは語順を確定できないため、従来どおりの語順を主候補とし、同一構成要素の
+      // 別語順を許容候補として保持する（比較は 表記ゆれ一致。名前を捏造しない）。
+      const branchLabel=String(branch.label || '').trim();
+      const nonContactMarker=namedBranches.length>1
+        ? (dmpBranches.length===1 && nonDmpBranches.length===1 ? (branch.hasDmp ? '_DMP' : '')
+          : '_'+branch.label)
+        : '';
+      const suffix=contact ? '接触者' : '非接触者'+nonContactMarker;
       const gpName=cpName+'_'+suffix;
+      const gpNameAlternatives=contact || !branchLabel ? [] : [`${cpName}_${branchLabel}_非接触者`].filter(name=>name!==gpName);
       const sources=[...planSources,...(contact ? contactPlan.sources : [...noncontactPlan.sources,referenceSource,...branch.targetSources]),...segmentSources];
       const gpRule=(field,value,page)=>tverSurveyContract(value,value,[tverSurveyRuleSource(field,value,page),...sources],`TVER_SURVEY_SP_${branch.role}_${field}`);
       const fields={adgroup_name:tverSurveyContract(gpName,gpName,[tverSurveyRuleSource('adgroup_name',`アンケートCampaign名_${contact ? '接触者' : '非接触者'}`,contact ? 58 : 60),...sources,...(normal && normal.displayIdentity && normal.displayIdentity.sourceRefs ? Object.values(normal.displayIdentity.sourceRefs) : []),...(demographic && demographic.sourceEvidence || [])],'TVER_SURVEY_SP_GP_NAME'),
@@ -1862,7 +1968,21 @@
         auction_type:gpRule('auction_type','1',contact ? 58 : 60),
         bid_segment:tverSurveyContract(contact ? segmentId : '',contact ? segmentId : '',[...segmentSources,tverSurveyRuleSource('bid_segment',contact ? '接触者セグメント' : '指定なし',contact ? 59 : 61)],'TVER_SURVEY_SP_BID_SEGMENT'),
         bid_segment_exclude:tverSurveyContract(contact ? '' : segmentId,contact ? '' : segmentId,[...segmentSources,tverSurveyRuleSource('bid_segment_exclude',contact ? '指定なし' : '接触者セグメント',contact ? 59 : 61)],'TVER_SURVEY_SP_BID_SEGMENT_EXCLUDE'),
-        uid_suffix:contact ? tverSurveyContract('','',[{fileName:'embedded:TVER_FIX4_B_USER_DECISION',sheetName:'Contact ASR',rowNumber:0,columnName:'uid_suffix',rawValue:'',ruleId:'SURVEY_CONTACT_ASR_EMPTY'},...sources],'TVER_SURVEY_SP_CONTACT_ASR_EMPTY') : gpRule('uid_suffix','D E F',61),
+        // NO003: 接触者ASRは「空が正しい」ことを示す一次根拠が無い。設定表が BLS 用 ASR を
+        // 明示している場合は適用有無を確定せず要確認に残す（空を一致と断定しない）。
+        uid_suffix:contact
+          ? (blsAsrState.status==='ABSENT'
+            ? tverSurveyContract('','',[{fileName:'embedded:TVER_FIX4_B_USER_DECISION',sheetName:'Contact ASR',rowNumber:0,columnName:'uid_suffix',rawValue:'',ruleId:'SURVEY_CONTACT_ASR_EMPTY'},...sources],'TVER_SURVEY_SP_CONTACT_ASR_EMPTY')
+            : tverSurveyContract(blsAsrState.status==='VALID' ? '' : blsAsrState.displayText,null,
+              [...blsAsrState.sources,tverSurveyRuleSource('uid_suffix','その他設定(ADG)：BLS用のADGのASR（接触者の適用有無は未確認）',59),...sources],
+              'TVER_SURVEY_SP_CONTACT_ASR_PENDING','SURVEY_CONTACT_ASR_RULE_PENDING'))
+          : (blsAsrState.status==='VALID'
+            ? tverSurveyContract(blsAsrState.raw,blsAsrState.canonical,[...blsAsrState.sources,tverSurveyRuleSource('uid_suffix','その他設定(ADG)：BLS用のADGのASR',61),...sources],'TVER_SURVEY_SP_BLS_ASR')
+            : blsAsrState.status==='ABSENT'
+              ? gpRule('uid_suffix','D E F',61)
+              : tverSurveyContract(blsAsrState.displayText,null,
+                [...blsAsrState.sources,tverSurveyRuleSource('uid_suffix','その他設定(ADG)：BLS用のADGのASR（解析不能/矛盾）',61),...sources],
+                'TVER_SURVEY_SP_BLS_ASR_'+blsAsrState.status,'SURVEY_BLS_ASR_INSTRUCTION_'+blsAsrState.status)),
       };
       ['gender','age','pref','annual_income','demography'].forEach(field=>{
         if(contact){fields[field]=gpRule(field,'',59);return;}
@@ -1901,11 +2021,11 @@
         fields[field]=gpRule(field,'',contact ? 59 : 61);
       });
       const gp={key:`${cp.key}|${branch.role}:${branch.number || index}`,level:'Ad Group',parentKey:cp.key,businessType:'survey-sp',surveyRole:branch.role,
-        expectedName:gpName,fields:{targetingNumber:branch.number || '',device:'android ios'},surveyContracts:fields,
+        expectedName:gpName,expectedNameAlternatives:gpNameAlternatives,fields:{targetingNumber:branch.number || '',device:'android ios'},surveyContracts:fields,
         sourceRefs:{},sourceEvidence:{fields:{}},surveyIssue:null};
       if(gp.surveyIssue) issue(gp.surveyIssue,[referenceSource]);
       model.adGroups.push(gp);
-      const creativeRows=scan('VAST(\u30b5\u30fc\u30c9\u30d1\u30fc\u30c6\u30a3)',tapRow.r+1,newEnd);
+      const creativeRows=scan('VAST(\u30b5\u30fc\u30c9\u30d1\u30fc\u30c6\u30a3)',tapRow.r+1,section.endRowIndex);
       const roleText=contact ? '\u63a5\u89e6\u8005' : '\u975e\u63a5\u89e6\u8005';
       const creativeRecords=creativeRows.map(({r,c})=>({
         name:cell(r,c+1,'Survey Creative'),id:cell(r,c+2,'Survey Creative ID'),
@@ -1943,6 +2063,13 @@
         surveyContracts:adContracts,
       });
     });
+    // NO003 P6: BLS 完全性ゲート用の予定数（設定表の本数記載）と生成数を保持する。
+    model.surveyCompleteness.generated={campaigns:1,contact:1,noncontact:namedBranches.length};
+    model.surveyCompleteness.stage='GENERATED';
+    model.surveyCompleteness.sources=uniqueSourceRefs([...model.surveyCompleteness.sources,parent.sourceRefs.campaignName]);
+    if(namedBranches.length!==model.surveyCompleteness.expected.noncontact){
+      block('SURVEY_BLS_COMPLETENESS_GENERATED_MISMATCH',[...noncontactPlan.sources,...namedBranches.flatMap(branch=>branch.targetSources || [])]);
+    }
   }
 
 
@@ -1978,7 +2105,7 @@
     if(plans.some(p=>p.value!=='1本')) return blocked();
     const h=ctv[0],nc=scan('非接触者',h.r+1,end).filter(v=>v.c===h.c+1);
     if(nc.length!==1) return blocked();
-    const start=pair('アンケート開始日',section.rowIndex+1,end),date=String(start.value || '').match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+    const start=pair('アンケート開始日',section.rowIndex+1,end),date=tverSettingDateParts(start.value);
     if(!date || !isValidCalendarDate(+date[1],+date[2],+date[3])) return blocked();
     const y=+date[1],m=+date[2],d=+date[3],ey=y+Math.floor((m+2)/12),em=(m+2)%12+1,pad=n=>String(n).padStart(2,'0');
     if(!isValidCalendarDate(ey,em,d)) return blocked();
@@ -2422,35 +2549,41 @@
     if(!sp.sources.length && ctv.sources.some(s=>['あり','接触者'].includes(String(s.rawValue).trim()))
       && ctv.sources.every(s=>['あり','接触者','非接触者'].includes(String(s.rawValue).trim()))) return;
     const contactSp=sp.sources.filter(s=>String(s.rawValue).trim()==='接触者');
-    const scenario=read('シナリオ',section.rowIndex+1,end,2);
-    const hint=read('BLSキャンペーン名',section.rowIndex+1,end);
-    const date=read('アンケート開始日',section.rowIndex+1,end);
-    const dateParts=String(date.value || '').match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+    // NO003: ▼SP用ブロック（シナリオ/BLSキャンペーン名/開始日）は旧システム区分より下に置かれる
+    // テンプレートがあるため、セクション末尾まで読む（新TAP/デバイス役割は従来の end のまま）。
+    const scenario=read('シナリオ',section.rowIndex+1,section.endRowIndex,2);
+    const hint=read('BLSキャンペーン名',section.rowIndex+1,section.endRowIndex);
+    const date=read('アンケート開始日',section.rowIndex+1,section.endRowIndex);
+    const dateParts=tverSettingDateParts(date.value);
     const stamp=dateParts ? dateParts[1].slice(2)+dateParts[2].padStart(2,'0')+dateParts[3].padStart(2,'0') : '';
     const ordinary=model.campaigns.filter(c=>!c.businessType);
     const parents=ordinary.filter(c=>hint.sources.length
       ? hint.value===`${c.fields.campaignName}_${stamp}` || model.campaigns.some(s=>s.businessType==='survey-sp' && s.surveyParentKey===c.key && s.expectedName===hint.value)
       : true);
+    // NO003: 同一発注CPN名が複数CPに分かれるテンプレートでは、CPN名が同一の候補は同一スコープ。
+    const parentNames=[...new Set(parents.map(parent=>String(parent.fields && parent.fields.campaignName || '')))];
+    const parentScopeConfirmed=parents.length>0 && parentNames.length===1;
     const reason=enabled.value!=='あり' || tap.value!=='あり' ? 'SURVEY_ENABLE_OR_VERSION_UNCONFIRMED'
       : contactSp.length!==1 || sp.sources.some(s=>!['接触者','非接触者'].includes(String(s.rawValue).trim())) ? 'SURVEY_SP_DEVICE_OR_ROLE_UNCONFIRMED'
-      : parents.length!==1 ? 'SURVEY_PARENT_CAMPAIGN_NOT_UNIQUE'
+      : !parentScopeConfirmed ? 'SURVEY_PARENT_CAMPAIGN_NOT_UNIQUE'
       : scenario.sources.length!==1 || !isValidTverId(scenario.value) ? 'SURVEY_CONTACT_SEGMENT_UNCONFIRMED' : null;
     const sources=uniqueSourceRefs([...enabled.sources,...tap.sources,...sp.sources,...ctv.sources,...scenario.sources,...hint.sources,...date.sources]);
     const candidateParentKeys=parents.map(parent=>parent.key);
-    if(parents.length!==1) model.diagnostics.push({
+    if(!parentScopeConfirmed) model.diagnostics.push({
       code:'SURVEY_NORMAL_SP_PARENT_SCOPE_UNCONFIRMED',reasonCode:'SURVEY_PARENT_CAMPAIGN_NOT_UNIQUE',comparisonStatus:'需确认',
       message:`Survey親Campaignの関連付けが未確認です（候補${parents.length}件）。${parents.length ? '候補以外の通常GPにはSurveyチェックを適用しません。' : '通常GPの元の比較結果を保持しています。設定表の親Campaign指定を確認してください。'}`,
       candidateParentKeys:[...candidateParentKeys],sourceRefs:uniqueSourceRefs([...sources,...parents.map(parent=>parent.sourceRefs.campaignName)]),
     });
     model.adGroups.filter(g=>!g.businessType && candidateParentKeys.includes(g.parentKey)).forEach(g=>{
-      const device=resolveSettingAdGroupDevice(g);
-      if(device.resolved && device.device==='ctv') return;
-      // 清单SP/PC虽不能决定既有通用Device值，仍能证明“含SP”；未知row-level/Tag不得回退。
-      const fields=g.fields || {};
-      const listHasSp=!fields.rowDevice && !fields.tagAppeal && parseTverDeviceSet(fields.targeting && fields.targeting.device).has('sp');
-      const mobile=device.resolved && String(device.device).split(' ').some(d=>['android','ios'].includes(d)) || listHasSp;
-      g.ordinarySurveySpContext={candidateParentKeys:[...candidateParentKeys],segmentId:scenario.value,sources:uniqueSourceRefs([...sources,...(device.sourceEvidence || [])]),
-        reason:reason || (!mobile ? 'SURVEY_NORMAL_SP_DEVICE_APPLICABILITY_UNCONFIRMED' : null)};
+      // FIX1-A: 派生源選定（pickSpCapable）と同一の判定関数を使う（業務口径の二重定義を禁止）。
+      const scope=resolveTverGpSurveyDeviceScope(g);
+      // 適用可否は「SPを含むか」。CTV/PC 専用GPも文脈を保持し、期待値=空として比較する。
+      // 設備が確定できない場合は spApplicable=null（推測しない＝要確認）。
+      const spApplicable=scope.state==='sp' ? true : scope.state==='non-sp' ? false : null;
+      g.ordinarySurveySpContext={candidateParentKeys:[...candidateParentKeys],segmentId:scenario.value,spApplicable,
+        deviceState:scope.state,
+        sources:uniqueSourceRefs([...sources,...scope.sourceEvidence]),
+        reason:reason || (spApplicable===null ? 'SURVEY_NORMAL_SP_DEVICE_APPLICABILITY_UNCONFIRMED' : null)};
     });
   }
 
@@ -3443,7 +3576,8 @@
       ...(input && input.identityPending ? {identityPending:true} : {}),
       ...(input && input.notApplicable ? {notApplicable:true} : {}),
       neutral:Boolean(gpGuard && gpGuard.neutral && comparisonStatus!=='需确认'),
-      conservativeReason:input && (input.ctvContract || input.ruleBasis==='TVER_SURVEY_NORMAL_SP_P56' || field==='tracking_url_complete' && String(input.ruleBasis || '').startsWith('TVER_TRACKING_COMPLETE_100_PERCENT'))
+      // FIX1-D: 調査スコープ（不要判定）の保守理由は、値ガードの汎用理由（両側空 等）で上書きしない。
+      conservativeReason:input && (input.ctvContract || input.ruleBasis==='TVER_SURVEY_NORMAL_SP_P56' || input.ruleBasis==='TVER_SURVEY_SP_NOT_REQUIRED_NON_SP_GP' || field==='tracking_url_complete' && String(input.ruleBasis || '').startsWith('TVER_TRACKING_COMPLETE_100_PERCENT'))
         ? input.conservativeReason || null : conservative.reason || input && input.conservativeReason || null,
       ...(input && input.additionalEvidenceIssues && input.additionalEvidenceIssues.length ? {additionalEvidenceIssues:input.additionalEvidenceIssues} : {}),
       ...(input && input.mediaEvaluation ? {mediaEvaluation:input.mediaEvaluation} : {}),
@@ -5795,7 +5929,12 @@
         return result;
       }
       if(expectedName){
-        candidates=candidates.filter(csv => csvField(csv, 'adGroupName', 'adgroup_name')===expectedName);
+        // NO003: 設定表から語順を確定できない非接触者ADG名は、許容候補も同一実体として扱う。
+        const nameAlternatives=Array.isArray(setting.expectedNameAlternatives) ? setting.expectedNameAlternatives : [];
+        candidates=candidates.filter(csv => {
+          const csvName=csvField(csv, 'adGroupName', 'adgroup_name');
+          return csvName===expectedName || nameAlternatives.includes(csvName);
+        });
       }else{
         const identityRow=adGroupIdentityScope && adGroupIdentityScope.bySettingKey.get(setting.key);
         let identityCandidates=[];
@@ -6792,6 +6931,26 @@
     return result(false, null);
   }
 
+  // FIX1-A: SP 調査の適用可否は「SP(android/ios) を含むことが設定表から確認できたか」だけで決める。
+  // 派生源選定（BLS 非接触者の元GP）と通常GPの適用判定（ordinarySurveySpContext）は同一口径を使う。
+  // 設備未知（row-level 未取得・一覧が複合表記のみ）は unknown＝推測しない。
+  function resolveTverGpSurveyDeviceScope(entity){
+    const device=resolveSettingAdGroupDevice(entity);
+    const tokens=device.resolved ? String(device.device || '').split(' ').filter(Boolean) : [];
+    const hasSp=device.resolved && tokens.some(token=>['android','ios'].includes(token));
+    const hasCtv=device.resolved && tokens.includes('ctv');
+    return {
+      resolved:Boolean(device.resolved),
+      deviceTokens:tokens,
+      hasSp,
+      hasCtv,
+      state:device.resolved ? (hasSp ? 'sp' : 'non-sp') : 'unknown',
+      rawValue:String(device.rawValue || ''),
+      primarySource:device.primarySource || null,
+      sourceEvidence:device.sourceEvidence || [],
+    };
+  }
+
   function normalizeTverPriceForMatching(rawValue){
     const parsed=parseTverPriceTokens(rawValue);
     if(!String(rawValue ?? '').trim() || parsed.invalid.length || parsed.candidates.length===0) return { resolved:false, value:null };
@@ -7553,30 +7712,43 @@
       const reason=(!provided || !evidence.length) && !optionalFieldAbsent ? 'SURVEY_CSV_FIELD_UNAVAILABLE' : editAdStatus ? 'SURVEY_EDIT_AD_STATUS_NOT_CONFIRMED' : contract.reason || (ctvNotRequired ? 'CTV_NOT_REQUIRED_FIELD_PRESENT' : null) || csvReason || (contactAsrPending ? 'SURVEY_CONTACT_ASR_RULE_PENDING' : null) || (!contract.comparable ? 'SURVEY_SETTING_SOURCE_UNCONFIRMED' : null);
       const comparable=!reason && canonical!==null;
       const comparisonStatus=!comparable ? '需确认' : String(contract.canonicalValue)===String(canonical) ? (contract.rawValue===rawValue ? '一致' : '表記ゆれ一致') : '不一致';
+      // NO003: 非接触者ADG名の語順違いは構成要素が同一のため 表記ゆれ一致 として扱う。
+      const nameOrderAlternative=field==='adgroup_name' && setting.level==='Ad Group' && comparisonStatus==='不一致'
+        && Array.isArray(setting.expectedNameAlternatives) && setting.expectedNameAlternatives.includes(rawValue);
+      const finalStatus=nameOrderAlternative ? '表記ゆれ一致' : comparisonStatus;
       return { ...base,ctvContract:setting.businessType==='survey-ctv',field,settingValue:contract.rawValue,csvValue:rawValue,
+        ...(nameOrderAlternative ? {ruleBasis:'TVER_SURVEY_SP_GP_NAME_TOKEN_ORDER'} : {}),
         settingSource:contract.sourceEvidence[0] || null,csvSource:evidence[0] || null,
         settingCanonical:{value:contract.canonicalValue,evidenceState:comparisonSettingState,ruleId:contract.ruleBasis},
         csvCanonical:{value:canonical,evidenceState:provided ? 'available' : optionalFieldAbsent ? 'not_provided' : 'unavailable',ruleId:setting.businessType==='survey-ctv' ? 'TVER_SURVEY_CTV_CSV' : 'TVER_SURVEY_SP_CSV'},
         settingEvidenceState:comparisonSettingState,csvEvidenceState:provided ? 'available' : optionalFieldAbsent ? 'not_provided' : 'unavailable',
-        schemaKind:parsedCsv.schema.kind,currentStatusRequired:true,comparable,alwaysDisplay:true,comparisonStatus,
+        schemaKind:parsedCsv.schema.kind,currentStatusRequired:true,comparable,alwaysDisplay:true,comparisonStatus:finalStatus,
         conservativeReason:reason,ruleBasis:contract.ruleBasis,
         sourceEvidence:{setting:contract.sourceEvidence,csv:evidence,derivedFrom:contract.sourceEvidence},
       };
     }).filter(Boolean);
   }
 
+  // NO003: 通常GPの TVerSurvey SP調査スコープ。
+  // SP を含むGP … データ蓄積=接触者シナリオID / ASR=0～C を要求（従来規則）。
+  // SP を含まないGP（PC / CTV / PC+CTV）… 上記2項目は「不要」＝期待値は空。
+  // 　・CSV も空 → 一致
+  // 　・CSV に値あり → 不一致
+  // 　・CSV 列が無い／値が取れない → 要確認（空一致と断定しない）
+  // 　・設定側に SP調査由来でない独立値がある → 上書きせず要確認
   function buildTverOrdinarySurveySpInputs(setting,csv,parsedCsv,base){
     const context=setting.ordinarySurveySpContext;
+    const asrStandard='0 1 2 3 4 5 6 7 8 9 A B C';
     return ['store_segment','uid_suffix'].map(field=>{
       const resolved=field==='store_segment' ? resolveSettingOperationalTargetingForComparison(setting,field) : resolveSettingTargetingForComparison(setting,field);
-      const expected=field==='store_segment' ? context.segmentId : '0 1 2 3 4 5 6 7 8 9 A B C';
-      const ruleSource=tverSurveyRuleSource(field,field==='store_segment' ? 'データ蓄積：接触者シナリオセグメント' : 'SPを含む通常GP：ASR 0～C（CTVのみ免除）',56);
+      const expected=field==='store_segment' ? context.segmentId : asrStandard;
+      const ruleSource=tverSurveyRuleSource(field,field==='store_segment' ? 'データ蓄積：接触者シナリオセグメント' : 'SPを含む通常GP：ASR 0～C（SPを含まないGPは不要）',56);
       const derived=uniqueSourceRefs([ruleSource,...context.sources]);
       const settingEvidence=uniqueSourceRefs([...(resolved.sourceEvidence || []),...derived]);
       const evidence=uniqueSourceRefs(collectFieldEvidence(csv.rawRows || [],field));
       const parse=raw=>{
         if(field==='uid_suffix'){
-          const p=tverAsr0CCollection(raw);return {value:p.value,reason:p.value===null ? 'CSV_VALUE_INVALID' : p.duplicate ? 'CSV_DUPLICATE_MEMBERS' : null};
+          const p=tverAsrParseCollection(raw);return {value:p.value,reason:p.value===null ? 'CSV_VALUE_INVALID' : p.duplicate ? 'CSV_DUPLICATE_MEMBERS' : null};
         }
         return parseTverCvPointCollection(raw,false);
       };
@@ -7586,12 +7758,45 @@
       const csvCanonical=first ? first.value : null;
       const settingRaw=String(resolved.rawValue ?? '');
       const settingCanonical=resolved.canonicalValue;
+      const settingCanonicalText=String(settingCanonical===null || settingCanonical===undefined ? '' : settingCanonical).trim();
       const provided=tverCsvSchemaHasField(parsedCsv,field);
+      const csvReason=candidates.some(c=>c.reason || c.value===null) ? 'CSV_VALUE_INVALID_OR_DUPLICATE'
+        : new Set(candidates.map(c=>c.value)).size!==1 ? 'CSV_ROWS_CONFLICT' : null;
+      const csvMissing=!provided || !evidence.length;
+      // FIX1-D: 値の一致だけで「SP 調査由来」と断定しない。来源層級を先に確定する。
+      //   ADG_ROW          … ADG 行の独立設定（行レベル値あり）
+      //   TARGETING_SHARED … 共用ターゲティング由来
+      //   UNRESOLVED       … 来源不明／競合
+      const rowField=resolveTverRowField(setting,field);
+      const rowValue=String(rowField && rowField.rawValue || '').trim();
+      const sourceLevel=rowField && rowField.comparable && rowValue!=='' ? 'ADG_ROW'
+        : resolved.evidenceState==='available' ? 'TARGETING_SHARED' : 'UNRESOLVED';
+      if(context.spApplicable===false){
+        // SP を含まないGP：共用ターゲティングの値をそのまま期待値にしない（偽の不一致の原因）。
+        // ADG 行の独立設定・来源不明は、値が標準と同じでも「不要」と断定しない（要確認）。
+        const surveyDerived=field==='store_segment' ? settingCanonicalText===String(context.segmentId) : settingCanonicalText===asrStandard;
+        const independentValue=!resolved.comparable || sourceLevel!=='TARGETING_SHARED' || (settingCanonicalText!=='' && !surveyDerived);
+        const independentReason=sourceLevel==='ADG_ROW' ? 'SURVEY_NON_SP_GP_ADG_OVERRIDE_PENDING'
+          : sourceLevel==='UNRESOLVED' ? 'SURVEY_NON_SP_GP_SOURCE_UNCONFIRMED'
+          : 'SURVEY_NON_SP_GP_INDEPENDENT_SETTING';
+        const reason=context.reason || (independentValue ? independentReason
+          : csvMissing ? 'CSV_FIELD_UNAVAILABLE' : csvReason);
+        const csvEmpty=String(csvRaw).trim()==='' && String(csvCanonical===null || csvCanonical===undefined ? '' : csvCanonical).trim()==='';
+        const comparisonStatus=reason ? '需确认' : csvEmpty ? '一致' : '不一致';
+        return {...base,field,settingValue:'',csvValue:csvRaw,
+          settingRawValue:settingRaw,
+          settingSource:resolved.primarySource || (resolved.sourceEvidence || [])[0] || null,csvSource:first && first.source || null,
+          settingCanonical:{value:undefined,evidenceState:resolved.evidenceState,ruleId:'TVER_SURVEY_SP_NOT_REQUIRED_NON_SP_GP'},
+          csvCanonical:{value:csvCanonical,evidenceState:provided ? 'available' : 'unavailable',ruleId:'TVER_SURVEY_NORMAL_SP_CSV'},
+          settingEvidenceState:resolved.evidenceState,csvEvidenceState:provided ? 'available' : 'unavailable',
+          comparable:!reason,alwaysDisplay:true,comparisonStatus,
+          conservativeReason:reason ? (String(reason).startsWith('SURVEY_') ? 'TVER_'+reason : 'TVER_SURVEY_NON_SP_GP_'+reason) : null,
+          ruleBasis:'TVER_SURVEY_SP_NOT_REQUIRED_NON_SP_GP',sourceEvidence:{setting:settingEvidence,csv:evidence,derivedFrom:derived}};
+      }
       const reason=context.reason || (!settingRaw.trim() ? 'SETTING_REQUIRED_VALUE_MISSING'
-        : !resolved.comparable || String(settingCanonical)!==String(expected) ? 'SETTING_CONFLICTS_WITH_SURVEY_P56'
-        : !provided || !evidence.length ? 'CSV_FIELD_UNAVAILABLE'
-        : candidates.some(c=>c.reason || c.value===null) ? 'CSV_VALUE_INVALID_OR_DUPLICATE'
-        : new Set(candidates.map(c=>c.value)).size!==1 ? 'CSV_ROWS_CONFLICT' : null);
+        : !resolved.comparable || settingCanonicalText!==String(expected) ? 'SETTING_CONFLICTS_WITH_SURVEY_P56'
+        : csvMissing ? 'CSV_FIELD_UNAVAILABLE'
+        : csvReason);
       const comparisonStatus=reason ? '需确认' : String(expected)===String(csvCanonical)
         ? settingRaw===csvRaw ? '一致' : '表記ゆれ一致' : '不一致';
       return {...base,field,settingValue:settingRaw,csvValue:csvRaw,
@@ -7854,11 +8059,16 @@
     { kind:'dmp_expansion', test:line => /DMP\s*拡張値/.test(line) },
     { kind:'segment_expansion', test:line => /(?:入札)?セグメント拡張値/.test(line) },
     { kind:'auction_method', test:line => /^(?:オークション|入札)\s*(?:方式|方法)?\s*[:：=]/.test(line) },
+    // FIX1-B: 「BLS用のADGのASR：…」は値を持つ業務指示。テンプレ説明ではない。
+    { kind:'bls_asr', test:line => /^BLS用のADGのASR\s*[:：=]/.test(line) },
   ];
   const TVER_OTHER_SETTINGS_TEMPLATE_LINES=[
     /^ADGを(?:SPPC|SP|CTV|PC)[\/・](?:SPPC|SP|CTV|PC)で分ける$/,
     /^◆?BLS\s*[（(]\s*SP調査\s*[）)]\s*あり$/,
+    /^◆?TVerSurvey\s*[（(]\s*SP調査\s*[）)]\s*あり$/,
     /^アンケート配信ADGのASR\s*[:：=]\s*[A-F0-9][A-F0-9,、\s]*$/i,
+    // FIX1-B: 「BLS用のADGのASR：…」は値を持つ業務指示のため白名单から外す。
+    // 解析不能（不正範囲・重複メンバー）でも白名单で吞み込まず、指示として認識して要確認へ回す。
   ];
   function isTverOtherSettingsTemplateLine(line){
     const value=String(line ?? '').trim();
@@ -7918,6 +8128,10 @@
         }else if(instruction.kind==='segment_expansion'){
           const match=/(?:入札)?セグメント拡張値\s*[:：=]?\s*(\d+)/.exec(body);
           known.push({ kind:'segment_expansion', value:match ? match[1] : null, raw:body });
+        }else if(instruction.kind==='bls_asr'){
+          // FIX1-B: 値の妥当性は ASR 比較側（blsAsrState）が判定する。ここでは原文を保持するだけ。
+          const parsed=tverAsrParseCollection(body.replace(/^BLS用のADGのASR\s*[:：=]\s*/i,''));
+          known.push({ kind:'bls_asr', value:parsed.value || null, duplicate:Boolean(parsed.duplicate), raw:body });
         }else{
           known.push({ kind:instruction.kind, raw:body });
         }
@@ -8526,6 +8740,97 @@
         conservativeReason:'TVER_AUCTION_TYPE_DISPLAY_ONLY',
         sourceEvidence:entrySourceEvidence(setting,'auction_type',settingAuction && settingAuction.primarySource,csv,'auction_type',csvSource,settingAuction && settingAuction.sourceEvidence)});
     });
+    // FIX1-C: BLS(Survey SP)完全性ゲート。
+    // ①計画数が取れた時点で期待対象を記録し（appendTverSurveySpModel）、
+    // ②区块解析・親CP・派生源・素材の失敗は blocked として可視化、
+    // ③一致後は AD の生成/一致/親子連結と、surveyContracts に基づく必須フィールド被覆を確認する。
+    // 正常時は行を増やさない（既存案件の計数を変えない）。
+    const surveyCompleteness=settingModel.surveyCompleteness;
+    if(surveyCompleteness){
+      const expectedCounts=surveyCompleteness.expected || null;
+      const matchOf=key=>(matching.matches || []).find(m=>m.settingKey===key);
+      const cpEntity=(settingModel.campaigns || []).find(c=>c.businessType==='survey-sp'
+        && surveyCompleteness.parentKey && c.surveyParentKey===surveyCompleteness.parentKey) || null;
+      const parentEntities=(surveyCompleteness.parentKeys || [])
+        .map(key=>(settingModel.campaigns || []).find(c=>c.key===key)).filter(Boolean);
+      const anchorEntity=cpEntity || parentEntities[0] || null;
+      const cpMatch=cpEntity ? matchOf(cpEntity.key) : null;
+      const children=cpEntity ? (settingModel.adGroups || []).filter(g=>g.parentKey===cpEntity.key && g.businessType==='survey-sp') : [];
+      const matchedRoles={contact:0,noncontact:0};
+      children.forEach(child=>{
+        const childMatch=matchOf(child.key);
+        if(childMatch && childMatch.status==='matched') matchedRoles[child.surveyRole]=(matchedRoles[child.surveyRole] || 0)+1;
+      });
+      const csvKey=cpMatch && (cpMatch.csvKey || cpMatch.comparisonScopeKey);
+      const csvChildren=csvKey ? (csvTree.adGroups || []).filter(g=>g.parentKey===csvKey) : [];
+      const csvChildKeys=new Set(csvChildren.map(g=>g.key));
+      const csvAds=csvKey ? (csvTree.ads || []).filter(ad=>csvChildKeys.has(ad.parentKey)) : [];
+      const issues=[], details=[];
+      if(surveyCompleteness.blocked) issues.push(surveyCompleteness.blocked);
+      if(expectedCounts){
+        if(!cpMatch || cpMatch.status!=='matched') issues.push('SURVEY_CP');
+        if(matchedRoles.contact!==expectedCounts.contact) issues.push('CONTACT_ADG');
+        if(matchedRoles.noncontact!==expectedCounts.noncontact) issues.push('NONCONTACT_ADG');
+        const expectedChildren=(expectedCounts.contact || 0)+(expectedCounts.noncontact || 0);
+        if(csvChildren.length!==expectedChildren) issues.push('CSV_OBJECT_COUNT');
+        if(csvAds.length!==expectedChildren) issues.push('CSV_AD_COUNT');
+        // AD は 1 ADG = 1 素材。生成数・一致・親子連結を確認する。
+        children.forEach(child=>{
+          const ads=(settingModel.ads || []).filter(ad=>ad.parentKey===child.key);
+          if(ads.length!==1){ issues.push('AD_CARDINALITY'); details.push('AD_CARDINALITY:'+(child.expectedName || child.key)); return; }
+          const adMatch=matchOf(ads[0].key);
+          if(!adMatch || adMatch.status!=='matched'){ issues.push('AD_IDENTITY'); details.push('AD_IDENTITY:'+(child.expectedName || child.key)); }
+        });
+        // 必須フィールド被覆：BLS 生成器が必ず出す項目（定数）＋ 実際の surveyContracts の和集合で判定する。
+        // 表示専用（auction_type）／不要（url・tracking）は対象外。契約が消えても生成漏れを検出できる。
+        const ADG_NOT_REQUIRED=new Set(['auction_type']);
+        const AD_NOT_REQUIRED=new Set(['auction_type','tracking_url_start','tracking_url_first_quartile','tracking_url_midpoint','tracking_url_third_quartile','tracking_url_complete','tracking_url_impression']);
+        const ADG_REQUIRED=['adgroup_name','device','price','tver_video_duration','adgroup_status','bid_segment','bid_segment_exclude','uid_suffix','gender','age','pref','annual_income','demography','dmp_segment','dmp_segment_expansion_threshold','affinity','media','local_broadcaster','genre','genre_exclude','subgenre','subgenre_exclude','contents_group'];
+        const AD_REQUIRED=['creative_name','creative_id','status','start_time','end_time'];
+        const covered=(entity,field)=>inputs.some(input=>input.entityKey===entity.key && input.field===field);
+        // NO005-FINAL: CP 層の必須フィールド被覆。BLS CP は 9 項目を必ず比較する。
+        // 契約が落ちても生成漏れを検出できるよう、定数リストと surveyContracts の和集合で判定する。
+        // 正常案件（全項目が比較済み）では行を増やさない。
+        if(cpEntity && cpMatch && cpMatch.status==='matched'){
+          const CP_REQUIRED=['campaign_name','start_datetime','end_datetime','budget','daily_budget','budget_type','campaign_status','consumption_type','report_target_flag'];
+          const requiredCp=new Set([...CP_REQUIRED,...Object.keys(cpEntity.surveyContracts || {})]);
+          const missingCp=[...requiredCp].filter(field=>!covered(cpEntity,field));
+          if(missingCp.length){ issues.push('CP_FIELD_COVERAGE'); details.push('CP_FIELD_COVERAGE:'+(cpEntity.expectedName || cpEntity.key)+'='+missingCp.join(',')); }
+        }
+        children.forEach(child=>{
+          const childMatch=matchOf(child.key);
+          if(!childMatch || childMatch.status!=='matched') return;
+          const required=new Set([...ADG_REQUIRED,...Object.keys(child.surveyContracts || {})]);
+          const missing=[...required].filter(field=>!ADG_NOT_REQUIRED.has(field) && !covered(child,field));
+          if(missing.length){ issues.push('ADG_FIELD_COVERAGE'); details.push('ADG_FIELD_COVERAGE:'+(child.expectedName || child.key)+'='+missing.join(',')); }
+          (settingModel.ads || []).filter(ad=>ad.parentKey===child.key).forEach(ad=>{
+            const adMatch=matchOf(ad.key);
+            if(!adMatch || adMatch.status!=='matched') return;
+            const requiredAd=new Set([...AD_REQUIRED,...Object.keys(ad.surveyContracts || {})]);
+            const missingAd=[...requiredAd].filter(field=>!AD_NOT_REQUIRED.has(field) && !covered(ad,field));
+            if(missingAd.length){ issues.push('AD_FIELD_COVERAGE'); details.push('AD_FIELD_COVERAGE:'+(ad.expectedName || ad.key)+'='+missingAd.join(',')); }
+          });
+        });
+      }
+      if(issues.length){
+        const uniqueIssues=[...new Set(issues)];
+        const settingText=expectedCounts
+          ? `CP 1 / 接触者 ${expectedCounts.contact} / 非接触者 ${expectedCounts.noncontact}`
+          : `TVerSurvey(SP調査)あり / 本数未取得（${surveyCompleteness.blocked || 'UNKNOWN'}）`;
+        inputs.push({ level:'Campaign', entityKey:anchorEntity ? anchorEntity.key : null,
+          csvEntityKey:csvKey || null,
+          targetName:anchorEntity ? entityTargetName(anchorEntity) : 'TVerSurvey(BLS) 設定表',
+          field:'survey_completeness',
+          settingValue:settingText,
+          csvValue:`CP ${csvKey ? 1 : 0} / 接触者 ${matchedRoles.contact} / 非接触者 ${matchedRoles.noncontact} / CSV_ADG ${csvChildren.length} / CSV_AD ${csvAds.length}`,
+          settingSource:surveyCompleteness.source || null, csvSource:null,
+          settingEvidenceState:'available', csvEvidenceState:csvKey ? 'available' : 'unavailable',
+          comparable:false, alwaysDisplay:true, comparisonStatus:'需确认',
+          ruleBasis:'TVER_SURVEY_BLS_COMPLETENESS',
+          conservativeReason:'SURVEY_BLS_COMPLETENESS_'+uniqueIssues.join('_')+(details.length ? ' / '+details.slice(0,4).join(' / ') : ''),
+          sourceEvidence:{ setting:surveyCompleteness.sources || [], csv:[], derivedFrom:surveyCompleteness.sources || [] } });
+      }
+    }
     const run=buildComparisonRun({ fields:inputs, orphanEntities:matching.orphans || [] });
     // A17-3B 的公开集成契约会继续使用调用方的数组进行断言；保留
     // Register 输入数组的原生数组类型，不改变 entries 内容或比较语义。
