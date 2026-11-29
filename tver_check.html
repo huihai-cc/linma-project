@@ -1973,9 +1973,16 @@
         uid_suffix:contact
           ? (blsAsrState.status==='ABSENT'
             ? tverSurveyContract('','',[{fileName:'embedded:TVER_FIX4_B_USER_DECISION',sheetName:'Contact ASR',rowNumber:0,columnName:'uid_suffix',rawValue:'',ruleId:'SURVEY_CONTACT_ASR_EMPTY'},...sources],'TVER_SURVEY_SP_CONTACT_ASR_EMPTY')
-            : tverSurveyContract(blsAsrState.status==='VALID' ? '' : blsAsrState.displayText,null,
-              [...blsAsrState.sources,tverSurveyRuleSource('uid_suffix','その他設定(ADG)：BLS用のADGのASR（接触者の適用有無は未確認）',59),...sources],
-              'TVER_SURVEY_SP_CONTACT_ASR_PENDING','SURVEY_CONTACT_ASR_RULE_PENDING'))
+            // NO006: 指示が有効（解析成功・矛盾なし）な場合、接触者 ADG の期待値は「空」で確定する。
+            // ・CSV も空 → 一致（非空 ASR の保護規則で空一致まで止めない）
+            // ・CSV に非空値 → 要確認（buildTverSurveyComparisonInputs の contactAsrPending が担当）
+            // ・CSV 列なし → 要確認（SURVEY_CSV_FIELD_UNAVAILABLE）
+            // ・指示が INVALID / CONFLICT → 下の分岐で従来どおり要確認（既定 D E F へ退避しない）
+            : blsAsrState.status==='VALID'
+              ? tverSurveyContract('','',[...blsAsrState.sources,tverSurveyRuleSource('uid_suffix','その他設定(ADG)：BLS用のADGのASR（接触者の期待値は空）',59),...sources],'TVER_SURVEY_SP_CONTACT_ASR_EMPTY')
+              : tverSurveyContract(blsAsrState.displayText,null,
+                [...blsAsrState.sources,tverSurveyRuleSource('uid_suffix','その他設定(ADG)：BLS用のADGのASR（解析不能/矛盾）',59),...sources],
+                'TVER_SURVEY_SP_CONTACT_ASR_PENDING','SURVEY_BLS_ASR_INSTRUCTION_'+blsAsrState.status))
           : (blsAsrState.status==='VALID'
             ? tverSurveyContract(blsAsrState.raw,blsAsrState.canonical,[...blsAsrState.sources,tverSurveyRuleSource('uid_suffix','その他設定(ADG)：BLS用のADGのASR',61),...sources],'TVER_SURVEY_SP_BLS_ASR')
             : blsAsrState.status==='ABSENT'

@@ -8,7 +8,8 @@
     "TVer公开性/既有认证、XLSM候选业务验收（候选仅保留在工作区，不随本清单发布）、Excel Header ONLY 的真人QA和实际Vercel配置仍是阻断项。",
     "V21 (2026-11-06 NO007): 6課 TVPR（NO006 UI/UX 再設計版 59551B / 764250f8…）を正式公開。index.html は 6課「準備中」を TVPR 登録へ置換し UPDATE_LOG に 1 件追記。tvpr_check.html を 1 件追加（35→36）。残り34件の SHA は不変。",
     "NO012 RELEASE (2026-11-13): excel_compare.html 由已通过 Gate 的候选替换（原 83f2192c…）。其余 36 项 SHA 不变。",
-    "NO005 RELEASE (2026-11-29): tver_check.html を TVer BLS 通用規則修復（NO004-FINAL、930707B 7d18f9b9… → 955939B f55def1f…）へ差し替え。其余 37 项 SHA 不变。"
+    "NO005 RELEASE (2026-11-29): tver_check.html を TVer BLS 通用規則修復（NO004-FINAL、930707B 7d18f9b9… → 955939B f55def1f…）へ差し替え。其余 37 项 SHA 不变。",
+    "NO006 RELEASE (2026-11-29): tver_check.html の BLS 接触者 ASR 空白一致判定を修正（955939B f55def1f… → 956745B 95480065…）。其余 37 项 SHA 不变。"
   ],
   "files": [
     {
@@ -139,7 +140,7 @@
     {
       "path": "tver_check.html",
       "source": "workspace",
-      "sha256": "f55def1f2087d9c21d5ab2a34d223ca7c8a787f478e6f372b59a6317dee48600"
+      "sha256": "9548006583a7768a4ed775e8124e7a99854bdc8e2b8c5031b782c8e53f49afb0"
     },
     {
       "path": "upload.html",
