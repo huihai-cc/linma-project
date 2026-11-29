@@ -322,8 +322,17 @@ body.dv-column-resizing{cursor:col-resize;user-select:none;}
 .cell-empty{background:#fafafa;}
 
 /* Cell sub-rows (S=設定表 / D=ダウンロード) */
-.cell-s-row{font-size:0.7rem;color:#444;height:calc(var(--dv-result-row-height) - 10px);line-height:1.4;overflow:auto;}
-.cell-d-row{font-size:0.7rem;color:#1a5276;height:calc(var(--dv-result-row-height) - 10px);line-height:1.4;border-top:1px dashed #e8e8e8;padding-top:1px;overflow:auto;}
+.cell-s-row{font-size:0.7rem;color:#444;height:calc(var(--dv-result-row-height) - 10px);line-height:1.4;overflow:auto;
+  white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;text-align:left;}
+.cell-d-row{font-size:0.7rem;color:#1a5276;height:calc(var(--dv-result-row-height) - 10px);line-height:1.4;border-top:1px dashed #e8e8e8;padding-top:1px;overflow:auto;
+  white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;text-align:left;}
+/* NO007: 上下段は常に 1 段分ずつ。付帯表示は段内スクロールに載せ、行を伸ばさない。 */
+.result-table tbody td{vertical-align:top;}
+.result-table tbody tr.row-setting td,.result-table tbody tr.row-download td{vertical-align:top;}
+.cell-s-row .cell-diff-row{margin-top:2px;}
+
+/* NO007: 主表下の第 2 ステータスバー／比較結果・層級フィルタ／問題総覧／操作提示は非表示（上段の入口で代替） */
+#stats-bar,#filter-bar,#result-issues,#result-summary{display:none!important;}
 
 /* セルダブルクリック全展開（YouTube/OTT/Display 共通） */
 .result-table td.dv-cell-expanded{height:auto!important;max-height:none;overflow:visible;white-space:normal;}
@@ -11477,8 +11486,7 @@ function _buildRowHtml(item, idx, level, cols, statusIcon, statusText){
     const qcMismatchAttr=result==='mismatch' ? ` data-qc-status="mismatch" data-qc-scope="${esc(level)}"` : '';
     const mpDetail=ci?formatMismatchDetailForDisplay(ci.mpDetail):'';
     html += `<td${qcMismatchAttr} class="cell-${result==='ok'?'ok':result==='mismatch'?'mismatch':'warn'} dv-cell-dblclick" title="ダブルクリックで全表示">
-      <div class="cell-s-row"><span class="cell-s-label">S:</span>${esc(sDisplayVal)||'—'}</div>
-      ${mpDetail?`<div class="cell-diff-row" style="color:#e67e22;font-size:0.62rem;word-break:break-all;line-height:1.3;margin-top:2px;padding:2px 4px;background:#fff8e1;border-left:2px solid #e67e22;">${esc(mpDetail)}</div>`:''}
+      <div class="cell-s-row"><span class="cell-s-label">S:</span>${esc(sDisplayVal)||'—'}${mpDetail?`<div class="cell-diff-row" style="color:#e67e22;font-size:0.62rem;word-break:break-all;line-height:1.3;margin-top:2px;padding:2px 4px;background:#fff8e1;border-left:2px solid #e67e22;">${esc(mpDetail)}</div>`:''}</div>
     </td>`;
   });
   html += `</tr>`;

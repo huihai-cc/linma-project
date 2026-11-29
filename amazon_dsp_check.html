@@ -111,6 +111,65 @@ header h1 { font-size:1.2rem; letter-spacing:1px; }
     text-decoration: underline;
     filter: brightness(.97);
 }
+
+/* ===== NO007: 上下段の高さ固定とセル内スクロール ===== */
+#sc-main-table tbody tr.sc-li-row > td{padding:4px 8px;vertical-align:top;}
+#sc-main-table td[data-col-key] > .sc-cell-body,
+#sc-main-table td[data-sticky="li"] > .sc-name-body{
+    height:calc(var(--sc-seg-h, 50px) - 10px);
+    overflow:auto;overflow-wrap:anywhere;word-break:break-word;
+}
+#sc-main-table td[data-sticky="li"] > .sc-name-body{height:auto;max-height:calc(var(--sc-seg-h, 50px) * 2 - 14px);}
+#sc-main-table td.sc-exp > .sc-cell-body{height:auto;max-height:none;overflow:visible;}
+/* セル内の縦スクロールバーは細く（横スクロールは表側に任せる） */
+#sc-main-table .sc-cell-body{scrollbar-width:thin;}
+/* NO007: 固定した結果ヘッダーの下に表頭が潜り込まないよう、JS が top を補正する（既定 0） */
+#sc-main-table td[data-col-key],#sc-main-table td[data-sticky]{scroll-margin-top:calc(var(--qc-header-h,110px) + 150px);}
+/* NO007-FIX1: オーディエンス名セルの中国語サマリー／詳細 */
+.sc-aud-cell{font-size:0.72rem;line-height:1.45;}
+.sc-aud-top{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:6px;
+  padding:0 0 2px;margin:0 0 1px;}
+.sc-aud-head{flex:1 1 auto;min-width:0;font-weight:700;overflow-wrap:anywhere;word-break:break-word;}
+.sc-aud-head.sc-aud-ok{color:#1e8449;}
+.sc-aud-head.sc-aud-miss{color:#c0392b;}
+.sc-aud-head.sc-aud-extra{color:#7d6608;}
+.sc-aud-head.sc-aud-grp{color:#8e44ad;}
+.sc-aud-head.sc-aud-need{color:#856404;}
+.sc-aud-sub-reason{color:#856404;margin:0 0 1px;}
+.sc-aud-sub{color:#555;font-weight:700;margin-top:2px;}
+.sc-aud-extra{color:#7d6608;margin-top:3px;}
+.sc-aud-name{padding-left:6px;overflow-wrap:anywhere;word-break:break-word;}
+.sc-aud-name-miss{color:#c0392b;font-weight:700;}
+.sc-aud-name-extra{color:#7d6608;}
+.sc-aud-id{color:#888;font-size:0.66rem;}
+.sc-aud-sec{margin-top:6px;font-weight:700;color:#2c3e50;border-bottom:1px solid #e2e8f0;}
+.sc-aud-grp-h{margin-top:4px;color:#34495e;font-weight:700;}
+.sc-aud-sum{color:#333;}
+.sc-aud-warn{color:#856404;margin-top:3px;}
+.sc-aud-op{color:#34495e;margin-top:4px;}
+.sc-aud-op.sc-aud-unknown{color:#888;}
+.sc-aud-btn{flex:0 0 auto;background:#ecf0f1;border:1px solid #bdc3c7;border-radius:4px;
+  padding:0 6px;font-size:0.68rem;line-height:1.5;cursor:pointer;color:#2c3e50;white-space:nowrap;}
+.sc-aud-btn:hover{background:#dfe6e9;}
+.sc-aud-detail{margin-top:4px;padding:6px;background:#fbfcfd;border:1px solid #e2e8f0;border-radius:4px;
+  max-height:320px;overflow:auto;}
+/* NO007-FIX2: 下段（ダウンロード値行）は要約のみ。完全な名前一覧とIDは詳細へ移す */
+.sc-aud-dl{display:block;font-size:0.71rem;line-height:1.4;color:#333;}
+.sc-aud-dl-miss{display:block;font-size:0.71rem;line-height:1.4;color:#c0392b;font-weight:700;}
+.sc-aud-dl-none{display:block;font-size:0.71rem;line-height:1.4;color:#856404;}
+/* NO007-FIX2: 詳細内の原始値（構造化明細が取れない場合も必ず読める） */
+.sc-aud-raw-h{margin-top:3px;color:#555;font-weight:700;}
+.sc-aud-raw{color:#333;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;
+  background:#fff;border:1px dashed #d6dde5;border-radius:3px;padding:2px 4px;max-height:120px;overflow:auto;}
+/* インライン化した不一致ナビ（結果ヘッダー内） */
+.qc-mismatch-nav-inline{display:flex;align-items:center;gap:4px;background:#1a252f;
+    border:1px solid #e74c3c;border-radius:8px;padding:2px 6px;color:#fff;font-size:0.74rem;white-space:nowrap;}
+.qc-mismatch-nav-inline .qc-mismatch-nav-label{color:#f5b7b1;font-weight:700;}
+.qc-mismatch-nav-inline .qc-mismatch-nav-count{min-width:52px;text-align:center;font-weight:700;}
+.qc-mismatch-nav-inline .qc-mismatch-nav-btn{background:#e74c3c;color:#fff;border:none;border-radius:6px;
+    padding:1px 8px;font-size:0.72rem;cursor:pointer;font-weight:600;line-height:1.6;}
+.qc-mismatch-nav-inline .qc-mismatch-nav-btn:hover{background:#c0392b;}
+.qc-mismatch-nav-inline[hidden]{display:none;}
 .qc-mismatch-nav-floating {
     position: fixed;
     right: 20px;
@@ -373,6 +432,8 @@ function createQcMismatchNavigator(options = {}){
     const targetSelector = options.targetSelector || '[data-qc-status="mismatch"]';
     const summarySelector = options.summarySelector || '[data-qc-mismatch-navigator]';
     const scopeAttribute = options.scopeAttribute || 'data-qc-scope';
+    // NO007: 指定があれば固定配置ではなく、その要素の中にインライン表示する
+    const inlineHostSelector = options.inlineHostSelector || '';
     const focusClass = options.focusClass || 'qc-mismatch-focus';
     const focusDurationMs = Number(options.focusDurationMs) || 5000;
     const indexes = new Map();
@@ -426,15 +487,22 @@ function createQcMismatchNavigator(options = {}){
         if(floatingCount) floatingCount.textContent = '';
     }
     function ensureFloating(){
-        if(floatingElement) return floatingElement;
+        const inlineHost = inlineHostSelector && documentRef
+            ? documentRef.querySelector(inlineHostSelector) : null;
+        // 再描画でホストごと差し替わった場合は作り直す
+        if(floatingElement && !floatingElement.isConnected){ floatingElement = null; floatingCount = null; }
+        if(floatingElement){
+            if(inlineHost && floatingElement.parentElement !== inlineHost) inlineHost.appendChild(floatingElement);
+            return floatingElement;
+        }
         if(!documentRef || typeof documentRef.createElement !== 'function') return null;
         const panel = documentRef.createElement('div');
         if(!panel || typeof panel.setAttribute !== 'function'
             || typeof panel.appendChild !== 'function' || typeof panel.addEventListener !== 'function') return null;
-        panel.setAttribute('class', 'qc-mismatch-nav-floating');
+        panel.setAttribute('class', inlineHost ? 'qc-mismatch-nav-inline' : 'qc-mismatch-nav-floating');
         panel.setAttribute('role', 'region');
         panel.setAttribute('aria-label', '不一致ナビゲーター');
-        panel.style.position = 'fixed';
+        panel.style.position = inlineHost ? 'static' : 'fixed';
         const label = documentRef.createElement('span');
         label.setAttribute('class', 'qc-mismatch-nav-label');
         label.textContent = '⚠ 不一致';
@@ -469,7 +537,7 @@ function createQcMismatchNavigator(options = {}){
         panel.appendChild(prev);
         panel.appendChild(next);
         panel.appendChild(close);
-        const host = documentRef.body || documentRef.documentElement || documentRef;
+        const host = inlineHost || documentRef.body || documentRef.documentElement || documentRef;
         if(!host || typeof host.appendChild !== 'function') return null;
         host.appendChild(panel);
         panel.hidden = true;
@@ -613,7 +681,10 @@ function syncScMismatchNavigator(){
     const root = document.getElementById('sc-result-area');
     if(!root) return;
     if(!scMismatchNavigator){
-        scMismatchNavigator = createQcMismatchNavigator({root, targetSelector:'[data-qc-status="mismatch"]'});
+        scMismatchNavigator = createQcMismatchNavigator({
+            root, targetSelector:'[data-qc-status="mismatch"]',
+            inlineHostSelector:'#sc-hdr-nav-slot',
+        });
     }
     scMismatchNavigator.bindSummaries(root);
     scMismatchNavigator.beginLifecycle('__all__');
@@ -1884,16 +1955,18 @@ function parseAudienceS(v){
         }
     }
     const lines=mainPart.split('\n').map(l=>l.trim()).filter(l=>l);
-    const groupsRaw=[];let current=[];
+    const groupsRaw=[];let current=[];const opBefore=[];let pendingOp='';
     for(const line of lines){
-        if(line.toLowerCase()==='and'||line==='and条件'){if(current.length){groupsRaw.push(current);current=[];}}
+        if(line.toLowerCase()==='and'||line==='and条件'){
+            if(current.length){groupsRaw.push(current);current=[];opBefore.push(pendingOp);pendingOp='and';}
+        }
         else current.push(line);
     }
-    if(current.length) groupsRaw.push(current);
-    const groups=[];
-    for(const grpLines of groupsRaw){
+    if(current.length){groupsRaw.push(current);opBefore.push(pendingOp);}
+    const groups=[];const between=[];const origIdx=[];
+    for(let gi=0;gi<groupsRaw.length;gi++){
         const items=[];
-        for(const line of grpLines){
+        for(const line of groupsRaw[gi]){
             for(const seg of line.split(/[,;；,，]/)){
     // ★ 数字IDのみ除去（英数字を含む(ALL)などは保持）
     const s=seg.replace(/\s*[\(\[]\d{5,}[\)\]]\s*/g,'').trim();
@@ -1901,17 +1974,21 @@ function parseAudienceS(v){
     if(name&&!['AND','NOT','OR',''].includes(name.toUpperCase())) items.push(name);
 }
         }
-        if(items.length) groups.push({items:items.sort()});
+        if(items.length){groups.push({items:items.sort()});origIdx.push(gi);}
     }
-    return {groups,notItems,raw};
+    // 組間演算子は原位置のまま保持する。空いた組を詰めた場合は推測しない
+    for(let i=1;i<origIdx.length;i++){
+        between.push(origIdx[i]-origIdx[i-1]===1?(opBefore[origIdx[i]]||''):'');
+    }
+    return {groups,notItems,raw,between};
 }
 function parseAudienceD(dlRow){
-    if(!dlRow) return { groups:[], notItems:[], rawAr:'', rawAt:'' };
+    if(!dlRow) return { groups:[], notItems:[], rawAr:'', rawAt:'', between:[] };
 
     const arVal = dlRow['Audiences - include'] || '';
     const atVal = dlRow['Audience names'] || '';
 
-    if(!arVal && !atVal) return { groups:[], notItems:[], rawAr:'', rawAt:'' };
+    if(!arVal && !atVal) return { groups:[], notItems:[], rawAr:'', rawAt:'', between:[] };
 
     // ===== 第一步：从AT列构建 ID→名字 映射 =====
     // AT列格式: "名前A (ID1); 名前B (ID2); ..."
@@ -1945,6 +2022,7 @@ function parseAudienceD(dlRow){
 
     const groups = [];
     const notItems = [];
+    const between = [];   // NO007-FIX2: 括弧間演算子（表示専用）
 
     if(arVal){
         // 提取NOT部分
@@ -1970,6 +2048,12 @@ function parseAudienceD(dlRow){
         // 解析include部分的AND分组
         // 格式: "(ID1; ID2)(ID3; ID4)" 或 "(ID1)"
         const parenGroups = [...arMain.matchAll(/\(([^)]+)\)/g)];
+        // NO007-FIX2: 括弧間の明示 AND/OR を原位置のまま保持する（表示専用・判定には使わない）
+        for(let i = 1; i < parenGroups.length; i++){
+            const prev = parenGroups[i - 1];
+            const connector = arMain.slice(prev.index + prev[0].length, parenGroups[i].index).trim();
+            between.push(/^(and|or)$/i.test(connector) ? connector.toLowerCase() : '');
+        }
 
         if(parenGroups.length > 0){
             for(const pg of parenGroups){
@@ -2006,7 +2090,10 @@ function parseAudienceD(dlRow){
         groups.push({ items: allNamesInOrder.sort() });
     }
 
-    return { groups, notItems, rawAr: arVal, rawAt: atVal };
+    // NO007-FIX1: 表示用に「名称 → ID」も返す（比較・判定には使わない）
+    const nameToId = {};
+    Object.keys(idToName).forEach(id => { nameToId[idToName[id]] = id; });
+    return { groups, notItems, rawAr: arVal, rawAt: atVal, nameToId, between };
 }
 
 function compareAudience(sP, dP){
@@ -2014,24 +2101,43 @@ function compareAudience(sP, dP){
     let allMatch = true;
 
     // 两边都空 → 一致
+    // NO007: 表示用（判定・diffs は変えない）
+    const _audDetail = () => ({
+        setting: { groups: sP.groups.map(g => ({ type:'Include', op:'', names:(g.items || []).slice() })), notItems:(sP.notItems || []).slice(), between:(sP.between || []).slice() },
+        download: {
+            groups: dP.groups.map(g => ({ type:'Include', op:'',
+                items:(g.items || []).map(n => ({ id:(dP.nameToId && dP.nameToId[n]) || '', name:n })) })),
+            between:(dP.between || []).slice(),
+            names:[...dP.groups.flatMap(g => g.items || []), ...(dP.notItems || [])],
+            dNotNames:(dP.notItems || []).slice(),
+        },
+    });
     if(sP.groups.length === 0 && sP.notItems.length === 0 &&
        dP.groups.length === 0 && dP.notItems.length === 0){
-        return { matched: true, diffs: [] };
+        return { matched: true, diffs: [],
+            summary:{ missingInclude:[], extraInclude:[], missingExclude:[], extraExclude:[], groupIssue:false, opIssue:false, countIssue:false, sCount:0, dCount:0 },
+            detail:_audDetail() };
     }
 
     // 设定表空，后台有 → 要确认（返回null）
     if(sP.groups.length === 0 && sP.notItems.length === 0 &&
        (dP.groups.length > 0 || dP.notItems.length > 0)){
-        return { matched: null, diffs: ['設定表にAudienceの記載なし（後台には設定あり）'] };
+        const _dAll = dP.groups.flatMap(g => g.items || []).filter(n => !String(n).startsWith('(UnknownID:'));
+        return { matched: null, diffs: ['設定表にAudienceの記載なし（後台には設定あり）'],
+            summary:{ missingInclude:[], extraInclude:_dAll, missingExclude:[], extraExclude:(dP.notItems || []).slice(), groupIssue:false, opIssue:false, countIssue:false, sCount:0, dCount:_dAll.length },
+            detail:_audDetail() };
     }
 
     // 设定表有，后台空 → 不一致
     if((sP.groups.length > 0 || sP.notItems.length > 0) &&
        dP.groups.length === 0 && dP.notItems.length === 0){
         const sDesc = sP.groups.map(g => g.items.join(' / ')).join(' AND ');
+        const _sAll = sP.groups.flatMap(g => g.items || []);
         return {
             matched: false,
-            diffs: [`後台にAudienceが未設定（設定表：${sDesc}${sP.notItems.length>0?' AND NOT '+sP.notItems.join('/'):''}）`]
+            diffs: [`後台にAudienceが未設定（設定表：${sDesc}${sP.notItems.length>0?' AND NOT '+sP.notItems.join('/'):''}）`],
+            summary:{ missingInclude:_sAll, extraInclude:[], missingExclude:(sP.notItems || []).slice(), extraExclude:[], groupIssue:false, opIssue:false, countIssue:false, sCount:_sAll.length, dCount:0 },
+            detail:_audDetail()
         };
     }
 
@@ -2075,7 +2181,10 @@ function compareAudience(sP, dP){
         diffs.push(`【NOT条件：後台にあるが設定表に記載なし】\n  → ${onlyDNot.join('\n  → ')}`);
     }
 
-    return { matched: allMatch, diffs };
+    return { matched: allMatch, diffs,
+        summary:{ missingInclude:onlyInS, extraInclude:onlyInD, missingExclude:onlySNot, extraExclude:onlyDNot,
+                  groupIssue:false, opIssue:false, countIssue:false, sCount:sIncludes.length, dCount:dIncludes.length },
+        detail:_audDetail() };
 }
 
 // ===== PVA/OTT 設定表読み取り =====
@@ -4523,6 +4632,44 @@ const DL_COLUMNS_VIDEO = [
             }
         }
 
+        // ── NO007: 表示専用の構造化サマリー（判定・件数は diffs のまま。ここでは増減させない） ──
+        {
+            const _countIssue = diffs.some(d => d.startsWith('【参考】'));
+            const _groupIssue = diffs.some(d => d.startsWith('【グループ構成不一致】'));
+            const _opIssue = diffs.some(d => d.startsWith('【グループ') && d.includes('演算子不一致'));
+            s.__audience_summary__ = {
+                missingInclude: missingInDInclude.slice(),
+                extraInclude: extraInDInclude.map(x => x.raw),
+                missingExclude: missingInDExclude.slice(),
+                extraExclude: extraInDExclude.map(x => x.raw),
+                groupIssue: _groupIssue,
+                opIssue: _opIssue,
+                countIssue: _countIssue,
+                sCount: sAllIncludeNames.length,
+                dCount: dIncludeNames.length,
+                sGroupCount: sIncludeGroups.length,
+                dGroupCount: dIncludeGroupMatches.length,
+            };
+            s.__audience_detail__ = {
+                setting: {
+                    groups: seg.groups.map(g => ({ type:g.type, op:g.innerOp || '', names:(g.segments || []).slice() })),
+                    notItems: (seg.notItems || []).slice(),
+                    between: (seg.betweenGroupOps || []).slice(),
+                },
+                download: {
+                    groups: [...dIncludeTokens.map(t => ({ type:'Include', token:t[0] })),
+                             ...dExcludeTokens.map(t => ({ type:'Exclude', token:t[0] }))].map(g => {
+                        const ids = g.token.slice(1, -1).replace(/^NOT\s+/i, '').split(/[;；\s]+/).filter(Boolean);
+                        return { type:g.type, op: ids.length > 1 ? 'or' : '',
+                                 items: ids.map(id => ({ id, name: (idToName[id] && idToName[id].raw) || ('(ID:' + id + ')') })) };
+                    }),
+                    // 比較段階で解析済みの括弧間演算子を、対応する組の順序のまま渡す
+                    between: dBetweenGroupOps.slice(),
+                    names: [...dIncludeRaw, ...dExcludeRaw],
+                },
+            };
+        }
+
         if(diffs.length > 0){
             s.__audience_diff__ = diffs.join('\n\n');
             console.warn('[Audience] LI=' + s.__LI_NAME__ + ' sheet=' + (s.__SEGMENT_SHEET_NAME__||'') + ' result=false reason=' + s.__audience_diff__.replace(/\n/g, ' / '));
@@ -4546,6 +4693,9 @@ const DL_COLUMNS_VIDEO = [
     if(result.diffs && result.diffs.length > 0){
         s.__audience_diff__ = result.diffs.join('\n\n');
     }
+    // NO007: セル表示用（判定・件数には影響しない）
+    s.__audience_summary__ = result.summary || null;
+    s.__audience_detail__ = result.detail || null;
     return result.matched === null ? null : result.matched;
   }
 },
@@ -5399,6 +5549,9 @@ function matchAndCompareVideo(settingData, downloadMap, system, downloadRows){
     mismatchCount:  colResults.filter(c => c.result === false && !c.skipReason).length,
     // ★ sRowから差異情報を引き継ぐ
     __audience_diff__:      sRow.__audience_diff__      || '',
+    // NO007: オーディエンス名セルの中国語サマリー／詳細表示用
+    __audience_summary__:   sRow.__audience_summary__   || null,
+    __audience_detail__:    sRow.__audience_detail__    || null,
     __location_diff__:      sRow.__location_diff__      || '',
     __location_excl_diff__: sRow.__location_excl_diff__ || '',
     __brand_content_note__: sRow.__brand_content_note__ || '',
@@ -5529,6 +5682,8 @@ function matchAndCompareDSPVideo(settingData, downloadMap, system, downloadRows)
             colResults,
             mismatchCount: colResults.filter(col => col.result === false).length,
             __audience_diff__: sRow.__audience_diff__ || '',
+            __audience_summary__: sRow.__audience_summary__ || null,
+            __audience_detail__: sRow.__audience_detail__ || null,
             __location_diff__: sRow.__location_diff__ || '',
             __location_excl_diff__: sRow.__location_excl_diff__ || '',
             __brand_content_note__: sRow.__brand_content_note__ || '',
@@ -7294,6 +7449,7 @@ function compareDSPSegment(block, dlRow) {
 
     // ===== AT列: ID → 名前マッピング =====
     const idToName = {};
+    const idToRaw = {};   // NO007: 表示用の元名称
     if (atVal) {
         for (const item of atVal.split(/[;；\n]/)) {
             const it = item.trim();
@@ -7301,6 +7457,7 @@ function compareDSPSegment(block, dlRow) {
             const m = it.match(/^(.+?)\s*\((\d{5,})\)\s*$/);
             if (m) {
                 idToName[m[2].trim()] = _normalizeAudienceName(m[1]);
+                idToRaw[m[2].trim()] = m[1].trim();
             }
         }
     }
@@ -7361,6 +7518,7 @@ function compareDSPSegment(block, dlRow) {
     // 後台の全名前（NOT以外）
     const dAllIncludeNames = dGroups.flat();
 
+    const missingInDAll = [];   // NO007: グループ横断の欠落一覧（表示用）
     sGroups.forEach((sGroup, idx) => {
         const missingInD = sGroup.items.filter(sName => {
             const sLower = sName.toLowerCase().trim();
@@ -7373,6 +7531,7 @@ function compareDSPSegment(block, dlRow) {
         });
         if (missingInD.length > 0) {
             allMatch = false;
+            missingInDAll.push(...missingInD);
             diffs.push(
                 `【${sGroup.key}】後台に見つからないセグメント:\n  → ${missingInD.join('\n  → ')}`
             );
@@ -7418,7 +7577,45 @@ function compareDSPSegment(block, dlRow) {
         diffs.push(`【NOT条件: 後台にあるが設定表に記載なし】\n  → ${onlyDNot.join('\n  → ')}`);
     }
 
-    return { matched: allMatch, diffs };
+    // ── NO007: 表示専用の構造化サマリー（判定 matched と diffs は上記のまま） ──
+    const summary = {
+        missingInclude: missingInDAll.slice(),
+        extraInclude: onlyInD.map(n => {
+            const hit = Object.keys(idToName).find(id => idToName[id] === n);
+            return hit ? (idToRaw[hit] || n) : n;
+        }),
+        missingExclude: onlySNot.slice(),
+        extraExclude: onlyDNot.slice(),
+        groupIssue: sIncludeCount !== dIncludeCount,
+        opIssue: false,
+        countIssue: sIncludeCount !== dIncludeCount,
+        sCount: sAllIncludeNames.length,
+        dCount: dAllIncludeNames.length,
+    };
+    // NO007-FIX2: 括弧間の明示 AND/OR（表示専用・判定には使わない）
+    const _parenToks = [...arMain.matchAll(/\(([^)]+)\)/g)];
+    const dBetween = _parenToks.slice(1).map((tok, i) => {
+        const prev = _parenToks[i];
+        const connector = arMain.slice(prev.index + prev[0].length, tok.index).trim();
+        return /^(and|or)$/i.test(connector) ? connector.toLowerCase() : '';
+    });
+    const detail = {
+        setting: {
+            groups: sGroups.map(g => ({ type: /not|除外/i.test(g.key) ? 'Exclude' : 'Include', op:'', names:(g.items || []).slice() })),
+            notItems: (sNotItems || []).slice(),
+            between: [],
+        },
+        download: {
+            groups: dGroups.map(g => ({ type:'Include', op: g.length > 1 ? 'or' : '', items: g.map(nm => {
+                const id = Object.keys(idToName).find(k => idToName[k] === nm);
+                return { id: id || '', name: id ? (idToRaw[id] || nm) : nm };
+            }) })),
+            between: dBetween,
+            names: dNotNames.length ? [...dAllIncludeNames, ...dNotNames] : dAllIncludeNames,
+        },
+        dNotNames: dNotNames.slice(),
+    };
+    return { matched: allMatch, diffs, summary, detail };
 }
 
 function _parseAmazonProductSetting(rawValue){
@@ -8175,6 +8372,9 @@ const DL_COLUMNS = [
         if (result.diffs && result.diffs.length > 0) {
             s.__audience_diff__ = result.diffs.join('\n\n');
         }
+        // NO007: セル表示用（判定・件数には影響しない）
+        s.__audience_summary__ = result.summary || null;
+        s.__audience_detail__ = result.detail || null;
         return result.matched === null ? null : result.matched;
     }
 
@@ -9016,6 +9216,9 @@ function matchAndCompareDSP(settingData, downloadMap, system){
         && (_hasAmazonMeaningfulValue(c.dVal) || _hasAmazonMeaningfulValue(c.note))),
     // ★ sRowから差異情報を引き継ぐ
     __audience_diff__:      sRow.__audience_diff__      || '',
+    // NO007: オーディエンス名セルの中国語サマリー／詳細表示用
+    __audience_summary__:   sRow.__audience_summary__   || null,
+    __audience_detail__:    sRow.__audience_detail__    || null,
     __location_diff__:      sRow.__location_diff__      || '',
     __location_excl_diff__: sRow.__location_excl_diff__ || '',
     __daypart_diff__:       sRow.__daypart_diff__        || '',
@@ -9236,6 +9439,207 @@ function renderScResult(executionCase){
         return '';
     }
 
+    // ===== NO007-FIX1: オーディエンス名セルの中国語サマリー／詳細 =====
+    // 判定は行の実結果（colResults[].result）をそのまま読み、ここでは再判定しない。
+    // 一致／不一致／要確認の区別は result のみで決め、差分の中身は summary / detail から読む。
+    function _audGroupName(type){ return type === 'Exclude' ? '排除组' : '包含组'; }
+    function _audNoteZh(raw){
+        const t = String(raw || '');
+        if(!t) return '';
+        if(/設定表にAudienceの記載なし/.test(t)) return '设定表未记载受众，下载数据已设置';
+        if(/後台にAudienceが未設定/.test(t)) return '下载数据未设置受众';
+        if(/グループ構成不一致/.test(t)) return '分组构成不同：有组在另一侧没有对应组';
+        if(/グループ内演算子不一致/.test(t)) return '组内的 AND／OR 条件不同';
+        if(/グループ間演算子不一致/.test(t)) return '组间的 AND／OR 条件不同';
+        if(/グループ数が異なります/.test(t)) return '分组的数量不同';
+        return t.split('\n')[0].slice(0, 120);
+    }
+    function _audSets(sm){
+        return {
+            missInc:  (sm && sm.missingInclude) || [],
+            missEx:   (sm && sm.missingExclude) || [],
+            extraInc: (sm && sm.extraInclude) || [],
+            extraEx:  (sm && sm.extraExclude) || [],
+        };
+    }
+    function _audVerdict(opt){
+        if(!opt) return 'null';
+        return opt.result === true ? 'true' : opt.result === false ? 'false' : 'null';
+    }
+    // 1 行目に出す「最重要の理由」を決める。名称一覧は body 側で出す。
+    function _audWhy(item, opt){
+        const sm = item.__audience_summary__ || null;
+        const c = _audSets(sm);
+        const r = _audVerdict(opt);
+        const nMiss = c.missInc.length + c.missEx.length;
+        const nExtra = c.extraInc.length + c.extraEx.length;
+        const dir = (a, b) => (a && b) ? '包含组・排除组' : a ? '包含组' : '排除组';
+        if(r === 'true') return { head:'一致', cls:'sc-aud-ok', sub:'', body:'none', c, sm, r };
+        if(r === 'null'){
+            let sub = _audNoteZh(opt && opt.note);
+            if(!sub && opt){
+                const sv = String(opt.sVal || '').trim();
+                const dv = String(opt.dVal || '').trim();
+                if(!sv && dv) sub = '设定表未记载受众，下载数据已设置';
+                else if(sv && !dv) sub = '设定表有受众，下载数据未设置';
+            }
+            return { head:'需确认', cls:'sc-aud-need',
+                sub: sub || '无法确定具体差异（详情仅显示已取得的信息）', body:'none', c, sm, r };
+        }
+        if(nMiss > 0){
+            return { head:`下载缺少 ${nMiss} 项（${dir(c.missInc.length, c.missEx.length)}）`,
+                cls:'sc-aud-miss', sub:'', body:'miss', c, sm, r };
+        }
+        if(nExtra > 0){
+            return { head:`下载数据另有 ${nExtra} 项（设定表未列出）`,
+                cls:'sc-aud-extra', sub:'', body:'extra', c, sm, r };
+        }
+        if(sm && sm.groupIssue){
+            return { head:'分组不同：组构成不一致', cls:'sc-aud-grp',
+                sub:'有组在另一侧没有对应组', body:'none', c, sm, r };
+        }
+        if(sm && sm.opIssue){
+            return { head:'分组不同：AND／OR 条件不同', cls:'sc-aud-grp',
+                sub:'组内或组间的组合条件不一致', body:'none', c, sm, r };
+        }
+        if(sm && sm.countIssue){
+            return { head:`分组数量不同（设定 ${sm.sGroupCount != null ? sm.sGroupCount : '—'} ／ 下载 ${sm.dGroupCount != null ? sm.dGroupCount : '—'}）`,
+                cls:'sc-aud-grp', sub:'受众名称一致，但组数不同', body:'none', c, sm, r };
+        }
+        return { head:'不一致', cls:'sc-aud-miss', sub:'明细未取得，详情中仅显示原始值', body:'none', c, sm, r };
+    }
+    function _audienceDetailHtml(item, opt, w){
+        const d = item.__audience_detail__ || null;
+        const sm = item.__audience_summary__ || null;
+        const c = (w && w.c) || _audSets(sm);
+        // 缺失は「どの方向で欠けたか」で色を分ける（同名が包含で一致・排除で欠落、を正しく扱う）
+        const missInc = new Set(c.missInc), missEx = new Set(c.missEx);
+        const extraInc = new Set(c.extraInc), extraEx = new Set(c.extraEx);
+        const out = [];
+        const verdict = w && w.r === 'true' ? '一致' : w && w.r === 'false' ? '不一致' : '需确认';
+        out.push(`<div class="sc-aud-sec">判定：${verdict}</div>`);
+        if(sm){
+            out.push(`<div class="sc-aud-sum">两侧总数：设定表 包含 ${sm.sCount != null ? sm.sCount : '—'} 项 ／ 下载数据 包含 ${sm.dCount != null ? sm.dCount : '—'} 项</div>`);
+        }
+        if(!d){
+            out.push('<div class="sc-aud-warn">未取得受众明细（仅显示已取得的原始值）</div>');
+            out.push(_audRawHtml(opt));
+            return out.join('');
+        }
+        // ── 設定表側 ──
+        out.push('<div class="sc-aud-sec">设定表</div>');
+        const sg = (d.setting && d.setting.groups) || [];
+        if(sg.length){
+            sg.forEach((g, i) => {
+                const miss = g.type === 'Exclude' ? missEx : missInc;
+                out.push(`<div class="sc-aud-grp-h">${_audGroupName(g.type)} ${i + 1}${g.op ? `（组内 ${String(g.op).toUpperCase()}）` : ''}</div>`);
+                (g.names || []).forEach(nm => {
+                    out.push(`<div class="sc-aud-name${miss.has(nm) ? ' sc-aud-name-miss' : ''}">${esc(nm)}</div>`);
+                });
+            });
+            out.push(_audBetweenHtml('设定表', (d.setting && d.setting.between) || [], sg.length));
+        } else {
+            out.push('<div class="sc-aud-name">（设定表未列出受众）</div>');
+        }
+        const nots = (d.setting && d.setting.notItems) || [];
+        if(nots.length){
+            out.push('<div class="sc-aud-grp-h">排除（NOT）</div>');
+            nots.forEach(nm => out.push(`<div class="sc-aud-name${missEx.has(nm) ? ' sc-aud-name-miss' : ''}">${esc(nm)}</div>`));
+        }
+        // ── ダウンロード側 ──
+        out.push('<div class="sc-aud-sec">下载数据</div>');
+        const dg = (d.download && d.download.groups) || [];
+        const dBtw = (d.download && d.download.between) || [];
+        if(dg.length){
+            dg.forEach((g, i) => {
+                const extra = g.type === 'Exclude' ? extraEx : extraInc;
+                out.push(`<div class="sc-aud-grp-h">${_audGroupName(g.type)} ${i + 1}${g.op ? `（组内 ${String(g.op).toUpperCase()}）` : ''}</div>`);
+                (g.items || []).forEach(it => {
+                    out.push(`<div class="sc-aud-name${extra.has(it.name) ? ' sc-aud-name-extra' : ''}">${esc(it.name)}${it.id ? `<span class="sc-aud-id">（${esc(it.id)}）</span>` : ''}</div>`);
+                });
+            });
+            // 組間演算子は下側で解析済みの値をそのまま使い、対応する組番号と一緒に出す
+            out.push(_audBetweenHtml('下载数据', dBtw, dg.filter(g => g.type !== 'Exclude').length));
+        } else {
+            out.push('<div class="sc-aud-name">（下载数据未设置受众）</div>');
+        }
+        const dNot = (d && d.dNotNames) || [];
+        if(dNot.length){
+            out.push('<div class="sc-aud-grp-h">排除（NOT）</div>');
+            dNot.forEach(nm => out.push(`<div class="sc-aud-name${extraEx.has(nm) ? ' sc-aud-name-extra' : ''}">${esc(nm)}</div>`));
+        }
+        const grouped = new Set();
+        dg.forEach(g => (g.items || []).forEach(it => grouped.add(it.name)));
+        const loose = ((d.download && d.download.names) || []).filter(nm => !grouped.has(nm) && !dNot.includes(nm));
+        if(loose.length){
+            out.push('<div class="sc-aud-grp-h">下载数据（组外）</div>');
+            loose.forEach(nm => out.push(`<div class="sc-aud-name${extraInc.has(nm) ? ' sc-aud-name-extra' : ''}">${esc(nm)}</div>`));
+        }
+        // 構造化明細があっても、生の設定値／ダウンロード値は常に読めるようにする
+        out.push(_audRawHtml(opt));
+        return out.join('');
+    }
+    // 組間演算子は原位置を保って表示する（空欄は「未取得」。詰めない・推測しない）
+    function _audBetweenHtml(label, arr, count){
+        const n = Math.max(0, Number(count) || 0);
+        if(n < 2) return '';
+        const parts = [];
+        for(let i = 0; i < n - 1; i++){
+            const op = arr && arr[i] ? String(arr[i]).toUpperCase() : '';
+            parts.push(`组${i + 1}→组${i + 2}：${op || '未取得'}`);
+        }
+        const unknown = parts.every(p => p.endsWith('未取得'));
+        return `<div class="sc-aud-op${unknown ? ' sc-aud-unknown' : ''}">${esc(label)}·组间条件：${esc(parts.join('；'))}</div>`;
+    }
+    // 生値（設定表値・ダウンロード値）をそのまま見せる
+    function _audRawHtml(opt){
+        const rawS = opt ? String(opt.sVal || '').trim() : '';
+        const rawD = opt ? String(opt.dVal || '').trim() : '';
+        return '<div class="sc-aud-sec">原始值</div>'
+            + '<div class="sc-aud-raw-h">设定表值</div>'
+            + `<div class="sc-aud-raw">${rawS ? esc(rawS) : '（空）'}</div>`
+            + '<div class="sc-aud-raw-h">下载值</div>'
+            + `<div class="sc-aud-raw">${rawD ? esc(rawD) : '（空）'}</div>`;
+    }
+    // 下段（ダウンロード値行）の要約。名前一覧と ID は出さない（詳細内で確認する）
+    // NO007-FIX3: 下段（ダウンロード値行）は固定文言のみ。件数・組数の推定はしない。
+    // 完全なダウンロード名一覧と ID は「查看详情」の中だけで読む。
+    const AUD_DL_TEXT = '下载侧内容见详情';
+    function _audienceDlText(){ return AUD_DL_TEXT; }
+    function _audienceCellHtml(item, opt){
+        const w = _audWhy(item, opt);
+        const bg = (opt && opt.bg) || '#fff';
+        const c = w.c;
+        const out = ['<div class="sc-aud-cell">'];
+        // 1 行目：理由＋「查看详情」を同じ可視域に置く（スクロールしても上に残す）
+        out.push(`<div class="sc-aud-top" style="background:${bg}">`
+            + `<span class="sc-aud-head ${w.cls}">${esc(w.head)}</span>`
+            + `<button type="button" class="sc-aud-btn" onclick="scToggleAudDetail(this)">查看详情</button></div>`);
+        if(w.sub) out.push(`<div class="sc-aud-sub-reason">${esc(w.sub)}</div>`);
+        const nMiss = c.missInc.length + c.missEx.length;
+        const nExtra = c.extraInc.length + c.extraEx.length;
+        if(w.body !== 'none'){
+            if(nMiss > 0){
+                const both = c.missInc.length > 0 && c.missEx.length > 0;
+                if(both) out.push('<div class="sc-aud-sub">包含组</div>');
+                c.missInc.forEach(nm => out.push(`<div class="sc-aud-name sc-aud-name-miss">${esc(nm)}</div>`));
+                if(both) out.push('<div class="sc-aud-sub">排除组</div>');
+                c.missEx.forEach(nm => out.push(`<div class="sc-aud-name sc-aud-name-miss">${esc(nm)}</div>`));
+            }
+            if(nExtra > 0){
+                out.push(`<div class="sc-aud-extra">${nMiss > 0 ? `另有 ${nExtra} 项下载数据在设定表中未列出` : `下载数据另有 ${nExtra} 项（设定表未列出）`}</div>`);
+                const bothEx = c.extraInc.length > 0 && c.extraEx.length > 0;
+                if(bothEx) out.push('<div class="sc-aud-sub">包含组</div>');
+                c.extraInc.forEach(nm => out.push(`<div class="sc-aud-name sc-aud-name-extra">${esc(nm)}</div>`));
+                if(bothEx) out.push('<div class="sc-aud-sub">排除组</div>');
+                c.extraEx.forEach(nm => out.push(`<div class="sc-aud-name sc-aud-name-extra">${esc(nm)}</div>`));
+            }
+        }
+        out.push(`<div class="sc-aud-detail" hidden>${_audienceDetailHtml(item, opt, w)}</div>`);
+        out.push('</div>');
+        return out.join('');
+    }
+
     // ===== IO名別グルーピング情報 =====
     const ioNames=[...new Set(items.map(i=>i.__IO_NAME__||'').filter(n=>n))];
 
@@ -9366,11 +9770,16 @@ const visibleCols = activeCols.filter(col=>{
     const COL_NO_W = savedWidths ? savedWidths.no : SC_COL_NO_W;
     const COL_LI_W = savedWidths ? savedWidths.li : SC_COL_LI_W;
     const COL_ITEM_W = savedWidths ? savedWidths.item : COL_ITEM_W_DEFAULT;
+    // NO007-FIX1: オーディエンス名は理由＋「查看详情」が 1 行に収まる幅を下限にする
+    const COL_AUD_MIN = 280;
+    const colW = key => (key === 'Audience names') ? Math.max(COL_ITEM_W, COL_AUD_MIN) : COL_ITEM_W;
 
     let html=`
-    <div style="background:#2c3e50;color:white;border-radius:8px 8px 0 0;
+    <div id="sc-result-header" style="background:#2c3e50;color:white;border-radius:8px 8px 0 0;
                 padding:12px 16px;display:flex;align-items:center;
-                gap:10px;flex-wrap:wrap;margin-top:16px;">
+                gap:10px;flex-wrap:wrap;margin-top:16px;
+                position:sticky;top:var(--qc-header-h,110px);z-index:60;
+                box-shadow:0 2px 6px rgba(0,0,0,0.18);">
         <span style="font-weight:bold;font-size:0.95rem;">${downloadProvided
             ? `✅ ${sys.label||system} チェック結果`
             : `📋 ${settingMediaLabel ? `設定表一覧（${settingMediaLabel}）` : '設定表一覧'}`}</span>
@@ -9408,39 +9817,25 @@ const visibleCols = activeCols.filter(col=>{
               style="background:#8e44ad;border-radius:10px;padding:2px 10px;
                      font-size:0.8rem;color:white;cursor:pointer;display:none;margin-left:4px;">
         </span>
+        <!-- NO007: 行高調整と不一致ナビは結果ヘッダー内に置き、縦スクロール中も固定で見せる -->
+        <div id="sc-hdr-tools" style="margin-left:auto;display:flex;align-items:center;
+                    gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+            <span style="font-size:0.76rem;color:#bdc3c7;white-space:nowrap;">📏 行高調整</span>
+            <input type="range" id="sc-row-height-slider" min="20" max="200" value="${SC_ROW_HEIGHT}" step="2"
+                style="width:92px;cursor:pointer;accent-color:#f39c12;vertical-align:middle;"
+                oninput="scUpdateRowHeight(this.value)">
+            <input type="number" id="sc-row-height-input" min="20" max="200" value="${SC_ROW_HEIGHT}" step="2"
+                style="width:50px;border:1px solid #7f8c8d;border-radius:4px;padding:2px 4px;
+                       font-size:0.78rem;text-align:center;vertical-align:middle;background:white;color:#333;"
+                onchange="scUpdateRowHeight(this.value)">
+            <span style="font-size:0.68rem;color:#bdc3c7;">px</span>
+            <span id="sc-hdr-nav-slot" style="display:flex;align-items:center;"></span>
+        </div>
     </div>`;
 
-    // ファイル情報バー（複数対応）
-    html+=`<div style="background:#f0f8ff;border:1px solid #bdd7ee;border-top:none;
-                       padding:7px 16px;font-size:0.82rem;">`;
-    html+=`<div style="margin-bottom:4px;"><span style="font-weight:bold;color:#2c3e50;">📋 設定表：</span>`;
-    scFilesS.forEach(f=>{ html+=`<span style="color:#2980b9;margin-left:8px;">📄 ${f.name}</span>`; });
-    html+=`</div>`;
-    html+=`<div><span style="font-weight:bold;color:#2c3e50;">📥 ダウンロードデータ：</span>`;
-    if(downloadFiles&&downloadFiles.length>0){
-        downloadFiles.forEach(f=>{
-            html+=`<span style="color:#27ae60;margin-left:8px;">
-                📄 ${f.fileName}
-                ${f.ioName?`<span style="background:#f39c12;color:white;border-radius:3px;padding:1px 5px;font-size:0.7rem;margin-left:3px;">IO: ${f.ioName}</span>`:''}
-                （LI:${f.liCount}件）
-            </span>`;
-        });
-    }
-    html+=`</div></div>`;
+    // NO007: 設定表／ダウンロードデータのファイル情報行と凡例行は出さない（赤枠 2 行ぶんを回収）
 
-    // 凡例
-    html+=`<div style="background:#f8f8f8;border:1px solid #ddd;border-top:none;
-                       padding:7px 16px;display:flex;align-items:center;
-                       gap:16px;flex-wrap:wrap;font-size:0.78rem;color:#555;">
-        <span style="font-weight:bold;">凡例：</span>
-        <span><span style="display:inline-block;width:12px;height:12px;background:#d5f5e3;border:1px solid #27ae60;border-radius:2px;vertical-align:middle;margin-right:3px;"></span>✅ 一致</span>
-        <span><span style="display:inline-block;width:12px;height:12px;background:#fde8e8;border:1px solid #e74c3c;border-radius:2px;vertical-align:middle;margin-right:3px;"></span>❌ 不一致</span>
-        <span><span style="display:inline-block;width:12px;height:12px;background:#fef9e7;border:1px solid #f39c12;border-radius:2px;vertical-align:middle;margin-right:3px;"></span>☞ 要確認</span>
-        <span><span style="display:inline-block;width:12px;height:12px;background:#f0f0f0;border:1px solid #bbb;border-radius:2px;vertical-align:middle;margin-right:3px;"></span>— 空/対象外</span>
-        <span><span style="display:inline-block;width:12px;height:12px;background:#eaf2f8;border:1px solid #5dade2;border-radius:2px;vertical-align:middle;margin-right:3px;"></span>🔵 対象外（PG）</span>
-        <span><span style="display:inline-block;width:12px;height:12px;background:#fdf3e7;border:1px solid #e67e22;border-radius:2px;vertical-align:middle;margin-right:3px;"></span>⚠️ 未登録項目</span>
-        <span style="color:#999;margin-left:8px;">※ 上段＝設定表 / 下段＝ダウンロード</span>
-    </div>`;
+    // NO007: 凡例行（上段＝設定表／下段＝ダウンロードの説明）は表示しない
 
     // 列表示切替パネル
     html+=`
@@ -9468,19 +9863,7 @@ const visibleCols = activeCols.filter(col=>{
             </label>`).join('')}
         </div>
     </div>
-
-    <!-- 行高調整 -->
-    <div style="background:#f0f4f8;border:1px solid #dce3ea;border-top:none;padding:8px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <span style="font-size:0.8rem;font-weight:bold;color:#2c3e50;">📏 行高調整</span>
-        <input type="range" id="sc-row-height-slider" min="20" max="200" value="${SC_ROW_HEIGHT}" step="2"
-            style="width:100px;cursor:pointer;accent-color:#f39c12;vertical-align:middle;"
-            oninput="scUpdateRowHeight(this.value)">
-        <input type="number" id="sc-row-height-input" min="20" max="200" value="${SC_ROW_HEIGHT}" step="2"
-            style="width:52px;border:1px solid #7f8c8d;border-radius:4px;padding:2px 6px;
-                   font-size:0.8rem;text-align:center;vertical-align:middle;background:white;color:#333;"
-            onchange="scUpdateRowHeight(this.value)">
-        <span style="font-size:0.7rem;color:#888;">px</span>
-    </div>`;
+`;
 
     // メインテーブル
     html+=`
@@ -9504,7 +9887,7 @@ const visibleCols = activeCols.filter(col=>{
                 <col id="sc-col-h-li"  style="width:${COL_LI_W}px;">
                 ${visibleCols.map((col,i)=>`
                     <col id="sc-col-h-${i}" data-col-key="${col.key}"
-                         style="width:${COL_ITEM_W}px;${colHideStyle(col)}">`
+                         style="width:${colW(col.key)}px;${colHideStyle(col)}">`
                 ).join('')}
             </colgroup>
             <thead>
@@ -9559,7 +9942,7 @@ const visibleCols = activeCols.filter(col=>{
             <col id="sc-col-b-li" style="width:${COL_LI_W}px;">
             ${visibleCols.map((col,i)=>`
                 <col id="sc-col-b-${i}" data-col-key="${col.key}"
-                     style="width:${COL_ITEM_W}px;${colHideStyle(col)}">`
+                     style="width:${colW(col.key)}px;${colHideStyle(col)}">`
             ).join('')}
         </colgroup>
         <tbody id="sc-tbody">
@@ -9635,6 +10018,7 @@ const visibleCols = activeCols.filter(col=>{
                     style="border:1px solid #ddd;padding:6px 8px;vertical-align:middle;
                            position:sticky;left:${COL_NO_W}px;z-index:20;box-shadow:2px 0 4px rgba(0,0,0,0.1);
                            background:white;overflow:hidden;">
+                    <div class="sc-name-body">
                     <div onmousedown="scColResizeLI(event)"
                          style="position:absolute;right:0;top:0;width:6px;height:100%;
                                 cursor:col-resize;z-index:30;background:transparent;"
@@ -9660,6 +10044,7 @@ const visibleCols = activeCols.filter(col=>{
                     <div style="font-size:0.65rem;color:#888;margin-top:2px;">
                         📥 ${item.matchedFileD}
                     </div>`:''}
+                    </div>
                 </td>`;
 
             if(!item.found){
@@ -9695,12 +10080,20 @@ const visibleCols = activeCols.filter(col=>{
                     const color=skipReason?'#2c3e50':result===false?'#922b21':(result===null&&_isNullWithMeaningfulValue(col.key,dVal,cr&&cr.note))?'#856404':'#333';
                     const skipLabel=skipReason?`<span style="font-size:0.68rem;color:#2c3e50;margin-left:4px;background:#d4e6f1;padding:1px 6px;border-radius:3px;">対象外 / ${skipReason}</span>`:'';
                     const hideStyle=colHideStyle(col);
+                    // NO007-FIX1: オーディエンスは「実判定（result）」とその理由を渡して描画する
+                    const audHtml = (col.key === 'Audience names' && !skipReason)
+                        ? _audienceCellHtml(item, { result, bg, note: item.__audience_diff__ || '', sVal, dVal })
+                        : '';
+                    const cellInner = audHtml || `<span style="font-size:0.73rem;color:${color};text-align:left;display:block;">${(dispS||sVal)||'<span style="color:#ccc;">—</span>'}${skipLabel}</span>`;
+                    const cellWS = col.key==='Audience names'
+                        ? 'white-space:pre-line;text-overflow:clip;'
+                        : 'white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;text-overflow:clip;';
                     html+=`<td data-col-key="${col.key}"${qcMismatchAttr}
                         style="padding:4px 8px;${border};border-left:2px solid #ccc;background:${bg};
                                vertical-align:middle;height:${SC_ROW_HEIGHT}px;overflow:hidden;
-                               ${col.key==='Audience names'?'white-space:pre-line;text-overflow:clip;':'white-space:nowrap;text-overflow:ellipsis;'}text-align:left !important;${hideStyle}"
+                               ${cellWS}text-align:left !important;${hideStyle}"
                         title="${esc(sVal)}"
-                        ondblclick="var e=this.classList.toggle('sc-exp');this.style.whiteSpace=e?'pre-wrap':(this.getAttribute('data-col-key')==='Audience names'?'pre-line':'nowrap');this.style.height=e?'auto':'${SC_ROW_HEIGHT}px';this.style.overflow=e?'visible':'hidden';this.style.setProperty('text-align','left','important');"><span style="font-size:0.73rem;color:${color};text-align:left;display:block;">${(dispS||sVal)||'<span style="color:#ccc;">—</span>'}${skipLabel}</span></td>`;
+                        ondblclick="this.classList.toggle('sc-exp')"><div class="sc-cell-body">${cellInner}</div></td>`;
                 });
                 html+=`</tr>`;
 
@@ -9723,14 +10116,19 @@ const visibleCols = activeCols.filter(col=>{
                     const skipLabel=skipReason?`<span style="font-size:0.68rem;color:#2c3e50;margin-left:4px;background:#d4e6f1;padding:1px 6px;border-radius:3px;">対象外 / ${skipReason}</span>`:'';
                     const confirmLabel=!skipReason&&result===null&&_isNullWithMeaningfulValue(col.key,dVal,cr&&cr.note)?'<span style="font-size:0.68rem;color:#856404;margin-left:4px;">要確認</span>':'';
                     const hideStyle=colHideStyle(col);
+                    // NO007-FIX2: 完全なダウンロード名一覧と ID は詳細へ移す。下段は同じ高さの要約だけにする。
+                    const audDlText = (col.key === 'Audience names' && !skipReason)
+                        ? _audienceDlText(item, dVal) : '';
                     html+=`<td data-col-key="${col.key}"
                         style="padding:4px 8px;${border};border-left:2px solid #ccc;background:${bg};
                                vertical-align:middle;height:${SC_ROW_HEIGHT}px;overflow:hidden;
-                               ${col.key==='Audience names'?'white-space:pre-line;text-overflow:clip;':'white-space:nowrap;text-overflow:ellipsis;'}text-align:left !important;${hideStyle}"
-                        title="${esc([dVal, _getLocationExcludingNote(item,col.key,dVal)].filter(Boolean).join('\n'))}"
-                        ondblclick="var e=this.classList.toggle('sc-exp');this.style.whiteSpace=e?'pre-wrap':(this.getAttribute('data-col-key')==='Audience names'?'pre-line':'nowrap');this.style.height=e?'auto':'${SC_ROW_HEIGHT}px';this.style.overflow=e?'visible':'hidden';this.style.setProperty('text-align','left','important');"><span style="font-size:0.73rem;text-align:left;display:block;${skipReason?'color:#2c3e50':effectiveResult===false?'color:#c0392b;font-weight:bold':effectiveResult===true?'color:#333':(LOCATION_EXCLUDING_KEYS.has(col.key)&&!_isNullWithMeaningfulValue(col.key,dVal))?'color:#333':'color:#856404'};">${(dispD||dVal)||'<span style="color:#ccc;">—</span>'}${(result===false&&locNote)?`<span style="display:block;font-size:0.66rem;color:#922b21;margin-top:2px;" title="${esc(locNote)}">↳ ${esc(locNote.slice(0,90))}</span>`:''}</span>
+                               ${col.key==='Audience names'?'white-space:pre-line;text-overflow:clip;':'white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;text-overflow:clip;'}text-align:left !important;${hideStyle}"
+                        title="${esc(audDlText || [dVal, _getLocationExcludingNote(item,col.key,dVal)].filter(Boolean).join('\n'))}"
+                        ondblclick="this.classList.toggle('sc-exp')"><div class="sc-cell-body"><span style="font-size:0.73rem;text-align:left;display:block;${skipReason?'color:#2c3e50':effectiveResult===false?'color:#c0392b;font-weight:bold':effectiveResult===true?'color:#333':(LOCATION_EXCLUDING_KEYS.has(col.key)&&!_isNullWithMeaningfulValue(col.key,dVal))?'color:#333':'color:#856404'};">${audDlText || (dispD||dVal) || '<span style="color:#ccc;">—</span>'}${(result===false&&locNote)?`<span style="display:block;font-size:0.66rem;color:#922b21;margin-top:2px;" title="${esc(locNote)}">↳ ${esc(locNote.slice(0,90))}</span>`:''}</span>
                         ${skipLabel || confirmLabel}
                         ${(()=>{
+    // NO007: 上段のサマリー／詳細で示すため、オーディエンス名の生の差異文は重ねて出さない
+    if(col.key === 'Audience names' && item.__audience_summary__) return '';
     const noteKey = col.key === 'Brand suitability content exclusion categories'
         ? '__brand_content_note__'
         : col.key === 'Brand suitability inventory tier'
@@ -9767,7 +10165,7 @@ const visibleCols = activeCols.filter(col=>{
                 white-space:pre-wrap;word-break:break-all;
                 margin-top:2px;line-height:1.4;">${esc(note)}</div>`;
 })()}
-                    </td>`;
+                    </div></td>`;
                 });
                 html+=`</tr>`;
             }
@@ -9883,7 +10281,9 @@ const visibleCols = activeCols.filter(col=>{
     html+=`</tbody></table></div></div>`;
     html+=renderCreativeResultSection(scResults.creative);
     result.innerHTML=html;
+    try { document.documentElement.style.setProperty('--sc-seg-h', SC_ROW_HEIGHT + 'px'); } catch(e) {}
     syncScMismatchNavigator();
+    setTimeout(function(){ if(window.scSyncTheadOffset) window.scSyncTheadOffset(); }, 0);
 
     // ★ 行高調整コントロールにイベントリスナーをバインド
     setTimeout(()=>{
@@ -10158,6 +10558,8 @@ window.scUpdateRowHeight = function(val){
     val = parseInt(val) || 50;
     val = Math.max(20, Math.min(200, val));  // 限制范围 20-200px
     SC_ROW_HEIGHT = val;
+    // NO007: 上下段のセル内スクロール高さは CSS 変数で一括制御する
+    try { document.documentElement.style.setProperty('--sc-seg-h', val + 'px'); } catch(e) {}
     // 保存到 sessionStorage
     scSaveRowHeight(val);
     // 同步 slider 和 number input
@@ -10188,6 +10590,36 @@ window.scUpdateRowHeight = function(val){
         th.style.height = Math.max(36, val + 4) + 'px';
     });
 };
+
+// NO007: 「查看详情」は現在の LI・現在のフィールドだけを開く
+window.scToggleAudDetail = function(btn){
+    try{
+        const cell = btn && btn.closest ? btn.closest('.sc-aud-cell') : null;
+        const box = cell ? cell.querySelector('.sc-aud-detail')
+            : (btn && btn.nextElementSibling);
+        if(!box || !box.classList || !box.classList.contains('sc-aud-detail')) return;
+        const willOpen = box.hidden;
+        box.hidden = !willOpen;
+        btn.textContent = willOpen ? '收起详情' : '查看详情';
+        const td = btn.closest ? btn.closest('td') : null;
+        if(td) td.classList.toggle('sc-exp', willOpen);
+    }catch(e){}
+};
+
+// NO007: 結果ヘッダーが固定されている間、表頭がその下に隠れないよう top を補正する
+window.scSyncTheadOffset = function(){
+    try{
+        const hdr = document.getElementById('sc-result-header');
+        const wrap = document.getElementById('sc-outer-wrap');
+        const head = document.getElementById('sc-thead-container');
+        if(!hdr || !wrap || !head) return;
+        const offset = Math.max(0, Math.round(hdr.getBoundingClientRect().bottom - wrap.getBoundingClientRect().top));
+        // 表頭はインライン style の top:0 を持つため、直接上書きする
+        head.style.top = offset + 'px';
+    }catch(e){}
+};
+window.addEventListener('scroll', function(){ window.scSyncTheadOffset(); }, { passive: true });
+window.addEventListener('resize', function(){ window.scSyncTheadOffset(); });
 
 window.runSettingCheck=runSettingCheck;
 window.resetSettingCheck=resetSettingCheck;

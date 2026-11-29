@@ -23,7 +23,7 @@
     {
       "path": "amazon_dsp_check.html",
       "source": "workspace",
-      "sha256": "8e5328d1c0eb14aff8ae7ec1c73b13408ff81681843f37d7249ccec2212cb8bc"
+      "sha256": "d345a9abe72d040cf8694493cd8015ae936399c696a37762016cbb55ba73c58b"
     },
     {
       "path": "assets/brand/huihai-logo.png",
@@ -38,7 +38,7 @@
     {
       "path": "dv360_check.html",
       "source": "workspace",
-      "sha256": "872d29eeeba6a58167170bb194918beabb3e637494e489ba679fa54fd376711b"
+      "sha256": "419b28cd7116f7668473f6df1e14846c2a12fd6767c43fcc399003196ca81c8e"
     },
     {
       "path": "encoding.min.js",
