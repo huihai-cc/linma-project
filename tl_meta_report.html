@@ -10204,16 +10204,17 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
             push('ok', 'ads', { file: tag, sheet: page, key: 'ads.blueNone2', args: [label[tag], page] });
           }
 
-          // (c) 画像幅（交付截图のみ。cm 小数 1 桁）
+          // (c) 画像幅（交付截图のみ。cm 小数 2 桁）
+          //   NO27：比較精度を小数 1 桁 → 2 桁へ（実表示幅＝Excel の実寸。表示は 2 桁までで末尾 0 は出さない）
           const widths = [];
           for (const g of delivery) {
             const scale = g.scale || 1;
-            for (const p of g.childPics) if (p.cx) widths.push({ name: p.name, cm: Math.round((p.cx * scale) / EMU_CM * 10) / 10 });
+            for (const p of g.childPics) if (p.cx) widths.push({ name: p.name, cm: Math.round((p.cx * scale) / EMU_CM * 100) / 100 });
           }
-          for (const a of singles) widths.push({ name: a.childPics[0].name || '画像', cm: Math.round((a.cx || 0) / EMU_CM * 10) / 10 });
+          for (const a of singles) widths.push({ name: a.childPics[0].name || '画像', cm: Math.round((a.cx || 0) / EMU_CM * 100) / 100 });
           const w2 = widths.filter(w => w.cm >= 5);
           if (w2.length > 1) {
-            const vals = [...new Set(w2.map(w => w.cm.toFixed(1)))];
+            const vals = [...new Set(w2.map(w => w.cm.toFixed(2)))];
             const same = vals.length === 1;
             push(same ? 'ok' : 'warn', 'ads', {
               file: tag, sheet: page,
@@ -13984,7 +13985,7 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
     'rv.resHint': { zh: '左侧放入文件后按「校正」，这里按业务项目各显示一条结论（异常优先）。点一行展开，可看两版・各 Sheet 的依据。', ja: '左でファイルを入れて「校正する」を押すと、業務項目ごとに結論が 1 行ずつ並びます（異常が上）。行を押すと両版・各シートの根拠が開きます。' },
     'rv.go': { zh: '校正', ja: '校正する' },
     'rv.reset': { zh: '重置', ja: 'リセット' },
-    'rv.foot': { zh: '只读：不改写、不保存上传的文件；图片按 Excel 的实际显示宽度（cm・小数 1 位）比较。同一项目跨版本・跨 Sheet 汇总为 1 条，展开可看全部证据。', ja: '読み取り専用：アップロードした冊子を書き換えず保存もしません。画像は Excel の実表示幅（cm・小数 1 桁）で比較します。同じ項目は版・シートをまたいで 1 行にまとめ、展開で全根拠が見えます。' },
+    'rv.foot': { zh: '只读：不改写、不保存上传的文件；图片按 Excel 的实际显示宽度（cm・小数 2 位）比较。同一项目跨版本・跨 Sheet 汇总为 1 条，展开可看全部证据。', ja: '読み取り専用：アップロードした冊子を書き換えず保存もしません。画像は Excel の実表示幅（cm・小数 2 桁）で比較します。同じ項目は版・シートをまたいで 1 行にまとめ、展開で全根拠が見えます。' },
 
     'rv.st.pick': { zh: '请放入函数版或非函数版（1 份即可校正）', ja: '関数版または非関数版を入れてください（1 冊から校正できます）' },
     'rv.st.one': { zh: '还差 1 份（{0}）：现在也可以校正，配对项会显示「待上传」', ja: 'あと 1 冊（{0}）：このままでも校正できます（対になる項目は「アップロード待ち」）' },

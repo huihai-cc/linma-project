@@ -9,7 +9,8 @@
     "V21 (2026-11-06 NO007): 6課 TVPR（NO006 UI/UX 再設計版 59551B / 764250f8…）を正式公開。index.html は 6課「準備中」を TVPR 登録へ置換し UPDATE_LOG に 1 件追記。tvpr_check.html を 1 件追加（35→36）。残り34件の SHA は不変。",
     "NO012 RELEASE (2026-11-13): excel_compare.html 由已通过 Gate 的候选替换（原 83f2192c…）。其余 36 项 SHA 不变。",
     "NO005 RELEASE (2026-11-29): tver_check.html を TVer BLS 通用規則修復（NO004-FINAL、930707B 7d18f9b9… → 955939B f55def1f…）へ差し替え。其余 37 项 SHA 不变。",
-    "NO006 RELEASE (2026-11-29): tver_check.html の BLS 接触者 ASR 空白一致判定を修正（955939B f55def1f… → 956745B 95480065…）。其余 37 项 SHA 不变。"
+    "NO006 RELEASE (2026-11-29): tver_check.html の BLS 接触者 ASR 空白一致判定を修正（955939B f55def1f… → 956745B 95480065…）。其余 37 项 SHA 不变。",
+    "NO027 RELEASE (2026-11-29): tl_meta_report.html の画像幅比較精度を小数 1 桁から 2 桁へ（独立画像・組画像とも実表示幅で比較・表示は 2 桁。5cm 未満の除外対象は不変）。注記の中日文言も更新。其余 40 项 SHA 不变。"
   ],
   "files": [
     {
@@ -200,7 +201,7 @@
     {
       "path": "tl_meta_report.html",
       "source": "workspace",
-      "sha256": "ae092662b831ec7ec20b4a5f93543501d8cc0ecd183ac5679abc83b219225858"
+      "sha256": "5b49c2fbaca73341ece6b20a3e714571f97426b15fcc31038f3c27618f3c9639"
     },
     {
       "path": "apple-touch-icon.png",
