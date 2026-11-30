@@ -6819,6 +6819,7 @@ async function computePlan(zip, ev, metaCells, rawCells, sst) {
   }
   const delCols = new Set();
   const orangeCols = [];
+  const metricCols = [];   // NO29：Click/CPC/CTR（指標名で判定）も 0・空白・#DIV/0! で列を消さない
   const curR5src = (() => { // 第三轮 r5(删行后) ← 源行
     let k = 0;
     for (const d of [...delRows].sort((a, b) => a - b)) { if (d < 5) k++; else break; }
@@ -6848,24 +6849,40 @@ async function computePlan(zip, ev, metaCells, rawCells, sst) {
     const fid = /\bfillId="(\d+)"/.exec(xf);
     return fid ? fillIsOrange(+fid[1]) : false;
   }
+  // NO29：視聴目的の案件は Click が全期間 0 になり、CPC/CTR も 0／空白／#DIV/0! になる。
+  //   この 3 指標は業務上必要な列なので、値に関係なく残す（物理列は書かず指標名で判定）。
+  const KEEP_METRIC_KEYS = new Set(['click', 'clicks', 'linkclick', 'linkclicks', 'リンククリック',
+    'cpc', 'クリック単価', 'costperclick',
+    'ctr', 'クリック率', 'clickthroughrate']);
+  function metricNameKey(raw) {
+    return String(raw == null ? '' : raw).normalize('NFKC')
+      .replace(/[（(][^（）()]*[）)]/g, '')   // 「CPC (Meta)」「CTR（リンク）」等の補足は落とす
+      .replace(/[\s\u3000]/g, '')
+      .replace(/[「」『』【】\[\]〈〉《》<>"'`、。,.：:；;！!？?・\-—_/\\|~〜]/g, '')
+      .toLowerCase();
+  }
+  const isKeepMetricName = raw => KEEP_METRIC_KEYS.has(metricNameKey(raw));
   // NO18-FIX2：列数は頁の実 dimension に合わせる（IG は AJ まであり、33 固定だと
   //   右端の IG Follower 群が「全ゼロ判定」に載らず、非関数版に残ってしまう）
   for (let c = 2; c <= Math.min(funcLastCol, 60); c++) {
     const L = numCol(c);
     const r5t = cellStaticText(metaCells.cells, sst, L + curR5src).trim();
     let hasHdr = r5t !== '';
+    let hdrText = r5t;                                   // NO29：指標名の判定に使う
     let orange = hasHdr && refIsOrange(L + curR5src);
     if (!orange) {
       for (const s of sections) {
         const t = cellStaticText(metaCells.cells, sst, L + (s.marker + 1)).trim();
         if (t !== '') {
           hasHdr = true;
+          if (!hdrText) hdrText = t;                     // NO29
           if (refIsOrange(L + (s.marker + 1))) { orange = true; break; }
         }
       }
     }
     if (!hasHdr) continue;
     if (orange) { orangeCols.push(c); continue; } // オレンジ列：0 でも削除しない
+    if (isKeepMetricName(hdrText)) { metricCols.push(c); continue; } // NO29：Click/CPC/CTR は値によらず残す
     // ColumnIsAllZero
     let allZero = true;
     for (const r of surviveDataRows) {
@@ -6900,6 +6917,7 @@ async function computePlan(zip, ev, metaCells, rawCells, sst) {
     qualifiedAds, qualifiedAdsets, cfgStart, cfgEnd, fa, fd, fullCP,
     adList: [...qualifiedAds], adsetList: [...qualifiedAdsets],
     orangeCols,
+    metricCols,
     curR5src, surviveDataRows,
   };
 }
@@ -7498,6 +7516,7 @@ async function transform(inPath, outPath, opts = {}) {
     dd: plan.dd, sections: plan.sections.map(s => ({ title: s.title.slice(0, 14), func: s.dataRows.length, del: s.dataRows.filter(r => plan.delRows.has(r)).length })),
     qualifiedAds: plan.qualifiedAds.size, qualifiedAdsets: plan.qualifiedAdsets.size,
     orangeCols: (plan.orangeCols || []).map(numCol),
+    metricCols: (plan.metricCols || []).map(numCol),   // NO29：Click/CPC/CTR として残した列
   };
 
   // sst / qp

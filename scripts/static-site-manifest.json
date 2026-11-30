@@ -11,7 +11,8 @@
     "NO005 RELEASE (2026-11-29): tver_check.html を TVer BLS 通用規則修復（NO004-FINAL、930707B 7d18f9b9… → 955939B f55def1f…）へ差し替え。其余 37 项 SHA 不变。",
     "NO006 RELEASE (2026-11-29): tver_check.html の BLS 接触者 ASR 空白一致判定を修正（955939B f55def1f… → 956745B 95480065…）。其余 37 项 SHA 不变。",
     "NO027 RELEASE (2026-11-29): tl_meta_report.html の画像幅比較精度を小数 1 桁から 2 桁へ（独立画像・組画像とも実表示幅で比較・表示は 2 桁。5cm 未満の除外対象は不変）。注記の中日文言も更新。其余 40 项 SHA 不变。",
-    "NO028 RELEASE (2026-11-30): tl_meta_report.html の表示名「校正」を「セルフチェック」へ統一（タブ・実行ボタン・見出し・状態・ドラッグ領域・結果見出し・注記・生成ログの Total 行。中日とも）。内部 ID・キー・Storage・統計 note・判定ロジックは不変。其余 40 项 SHA 不变。"
+    "NO028 RELEASE (2026-11-30): tl_meta_report.html の表示名「校正」を「セルフチェック」へ統一（タブ・実行ボタン・見出し・状態・ドラッグ領域・結果見出し・注記・生成ログの Total 行。中日とも）。内部 ID・キー・Storage・統計 note・判定ロジックは不変。其余 40 项 SHA 不变。",
+    "NO029 RELEASE (2026-11-30): 非関数版の列削除で Click/CPC/CTR を保護（オレンジ列と同格）。値が 0・空白・全期間有効値なし・#DIV/0! でも列を残す。判定は指標名（Click/リンククリック/CPC/クリック単価/CTR/クリック率）で行い物理列は固定しない。5cm/既存規則・関数版・RAW・印刷範囲・統計・GAS は不変。其余 40 项 SHA 不变。"
   ],
   "files": [
     {
@@ -202,7 +203,7 @@
     {
       "path": "tl_meta_report.html",
       "source": "workspace",
-      "sha256": "335ae6d46c1cd123ab4801377aec01cf029f700ddf9e079fcd8f5c5c1d6fe3b2"
+      "sha256": "0fb8b74f3ccc5d2a7f15142fabc65640e8a0041ec304b3bd9f3f88bb073abf12"
     },
     {
       "path": "apple-touch-icon.png",
