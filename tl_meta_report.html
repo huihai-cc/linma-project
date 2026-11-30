@@ -6849,11 +6849,11 @@ async function computePlan(zip, ev, metaCells, rawCells, sst) {
     const fid = /\bfillId="(\d+)"/.exec(xf);
     return fid ? fillIsOrange(+fid[1]) : false;
   }
-  // NO29：視聴目的の案件は Click が全期間 0 になり、CPC/CTR も 0／空白／#DIV/0! になる。
-  //   この 3 指標は業務上必要な列なので、値に関係なく残す（物理列は書かず指標名で判定）。
+  // NO29：視聴目的の案件は Click が全期間 0 になり、CPC も 0／空白／#DIV/0! になる。
+  //   この 2 指標は業務上必要な列なので、値に関係なく残す（物理列は書かず指標名で判定）。
+  // NO30：CTR は保護対象から外し、元の全ゼロ列判定に戻す（0・空白なら従来どおり削除）。
   const KEEP_METRIC_KEYS = new Set(['click', 'clicks', 'linkclick', 'linkclicks', 'リンククリック',
-    'cpc', 'クリック単価', 'costperclick',
-    'ctr', 'クリック率', 'clickthroughrate']);
+    'cpc', 'クリック単価', 'costperclick']);
   function metricNameKey(raw) {
     return String(raw == null ? '' : raw).normalize('NFKC')
       .replace(/[（(][^（）()]*[）)]/g, '')   // 「CPC (Meta)」「CTR（リンク）」等の補足は落とす
