@@ -370,7 +370,7 @@ input[type=date]::-webkit-calendar-picker-indicator{opacity:.65;cursor:pointer;m
 <main>
   <div class="pagesw" id="pageSw">
     <button type="button" id="tabWork" class="on" data-i18n="tab.work">作業</button>
-    <button type="button" id="tabReview" data-i18n="tab.review">校正</button>
+    <button type="button" id="tabReview" data-i18n="tab.review">セルフチェック</button>
     <span class="hint" id="pageSwHint" data-i18n="tab.hint">2 つの頁は入力・結果を別々に保持します</span>
   </div>
   <div id="pageWork">
@@ -527,7 +527,7 @@ input[type=date]::-webkit-calendar-picker-indicator{opacity:.65;cursor:pointer;m
         </section>
 
         <section class="card">
-          <h2><span class="n">2</span><span data-i18n="rv.c2">TODO 4 セルと校正の基準</span></h2>
+          <h2><span class="n">2</span><span data-i18n="rv.c2">TODO 4 セルとセルフチェック基準</span></h2>
           <p class="lead" data-i18n="rv.c2lead">TODO の 4 セルを横コピーして、この枠にそのまま Ctrl+V（データ行だけで可）。</p>
           <textarea class="rv-paste" id="rvPaste" rows="1" data-i18n-ph="rv.pastePh" placeholder="グロス予算　マージン　開始日　終了日 を貼り付け"></textarea>
           <div class="rv-todo">
@@ -537,7 +537,7 @@ input[type=date]::-webkit-calendar-picker-indicator{opacity:.65;cursor:pointer;m
             <div class="field"><label data-i18n="rv.end">終了日</label><input type="text" id="rvEnd" placeholder="2025/05/29"></div>
           </div>
           <div class="rv-row">
-            <div class="field"><label data-i18n="rv.workday">作業日（校正の基準日）</label><input type="date" id="rvWorkday"></div>
+            <div class="field"><label data-i18n="rv.workday">作業日（セルフチェック基準日）</label><input type="date" id="rvWorkday"></div>
             <div class="field"><label data-i18n="rv.type">レポート種別</label>
               <select id="rvType">
                 <option value="auto" data-i18n="rv.typeAuto">自動判定（ファイル名）</option>
@@ -557,7 +557,7 @@ input[type=date]::-webkit-calendar-picker-indicator{opacity:.65;cursor:pointer;m
             <button class="btn mini ghost" id="rvTodoCpCopy" type="button" data-i18n="p.copyNote">備考をコピー</button>
           </div>
           <div class="rv-run">
-            <button class="btn" id="btnReview" disabled data-i18n="rv.go">校正する</button>
+            <button class="btn" id="btnReview" disabled data-i18n="rv.go">セルフチェックする</button>
             <button class="btn ghost" id="btnReviewReset" data-i18n="rv.reset">リセット</button>
             <span class="rv-state" id="rvStatus"><span class="dot"></span><span id="rvStatusText"></span></span>
           </div>
@@ -568,8 +568,8 @@ input[type=date]::-webkit-calendar-picker-indicator{opacity:.65;cursor:pointer;m
 
       <aside class="rv-right">
         <section class="card" id="rvPanel" style="margin-bottom:0">
-          <h2 class="rv-ph"><span class="n" id="rvResN">4</span><span data-i18n="rv.c4">校正結果</span><span class="rv-sum" id="rvSum"></span></h2>
-          <div class="rv-hint" id="rvResultHint" data-i18n="rv.resHint">左で 2 冊を入れて「校正する」を押すと、ここに結論だけが並びます。行を押すと根拠が開きます。</div>
+          <h2 class="rv-ph"><span class="n" id="rvResN">4</span><span data-i18n="rv.c4">セルフチェック結果</span><span class="rv-sum" id="rvSum"></span></h2>
+          <div class="rv-hint" id="rvResultHint" data-i18n="rv.resHint">左で 2 冊を入れて「セルフチェックする」を押すと、ここに結論だけが並びます。行を押すと根拠が開きます。</div>
           <div id="rvResult" class="rv-body-scroll"></div>
         </section>
       </aside>
@@ -8235,13 +8235,13 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
         const maxCol = mm ? T.colNum(mm[1]) : 34;
         const q = (globalThis.QCTotal || root.QCTotal).analyze(ev2, { sheet: n, maxRow, maxCol, mode });
         qcPages[n] = q;
-        if (q.ok) L(`Total 校正${pages.length > 1 ? '［' + n + '］' : ''}: 合計 ${q.totalCount} 個（サマリ r${q.summaryTotal}）→ ${q.verdict.label}（比較 ${q.stats.compared} / 差 ${q.stats.mismatched}）`);
+        if (q.ok) L(`Total セルフチェック${pages.length > 1 ? '［' + n + '］' : ''}: 合計 ${q.totalCount} 個（サマリ r${q.summaryTotal}）→ ${q.verdict.label}（比較 ${q.stats.compared} / 差 ${q.stats.mismatched}）`);
       }
       report.qcPages = qcPages;
       report.qc = qcPages[META()];
     } catch (e) {
       report.qc = { ok: false, reason: e.message };
-      L('Total 校正: 実行できません（' + e.message + '）');
+      L('Total セルフチェック: 実行できません（' + e.message + '）');
     }
 
     // A1 のファイル名キャッシュ（両版）
@@ -13958,41 +13958,41 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
   // ---------------------------------------------------------------- 固定文言
   const S = {
     'tab.work': { zh: '作業', ja: '作業' },
-    'tab.review': { zh: '校正', ja: '校正' },
+    'tab.review': { zh: 'セルフチェック', ja: 'セルフチェック' },
     'tab.hint': { zh: '2 个页面各自保留本次输入与结果', ja: '2 つの頁は入力・結果を別々に保持します' },
 
     'rv.c1': { zh: '输入文件（函数版／非函数版）', ja: '入力ファイル（関数版／非関数版）' },
-    'rv.c1lead': { zh: '1 份也能校正（两份齐全时同时做两版照合）。按文件内容判定函数版・非函数版。只读，不改写、不另存。', ja: '1 冊からチェックできます（2 冊そろえば両版照合も実施）。中身で関数版・非関数版を判定します。読み取りのみで、書き換え・保存はしません。' },
-    'rv.dropT': { zh: '请拖入函数版／非函数版，支持单份或两份校正。', ja: '関数版・非関数版をドラッグ、またはクリックして選択（1 冊からチェック可能）' },
+    'rv.c1lead': { zh: '1 份也能セルフチェック（两份齐全时同时做两版照合）。按文件内容判定函数版・非函数版。只读，不改写、不另存。', ja: '1 冊からチェックできます（2 冊そろえば両版照合も実施）。中身で関数版・非関数版を判定します。読み取りのみで、書き換え・保存はしません。' },
+    'rv.dropT': { zh: '请拖入函数版／非函数版，支持单份或两份セルフチェック。', ja: '関数版・非関数版をドラッグ、またはクリックして選択（1 冊からチェック可能）' },
     'rv.dropS': { zh: '顺序不限，也可以一份一份加。判定按文件内容。', ja: '順不同・1 冊ずつでも可。判定はファイル内容で行います。' },
-    'rv.c2': { zh: 'TODO 4 格与校正基准', ja: 'TODO 4 セルと校正の基準' },
+    'rv.c2': { zh: 'TODO 4 格与セルフチェック基准', ja: 'TODO 4 セルとセルフチェック基準' },
     'rv.c2lead': { zh: '从 Google Sheet／Excel 横向复制 4 格，直接 Ctrl+V 到下面。只复制数据行也可以。粘贴后展开为 4 个可改字段。', ja: 'Google Sheet／Excel から 4 セルを横にコピーして、下の枠にそのまま Ctrl+V。データ行だけでも構いません。貼ると 4 つの欄に展開され、手で直せます。' },
     'rv.pastePh': { zh: 'グロス予算\tマージン\t開始日\t終了日\n220000\t15%\t2025/4/30\t2025/05/29', ja: 'グロス予算\tマージン\t開始日\t終了日\n220000\t15%\t2025/4/30\t2025/05/29' },
     'rv.budget': { zh: 'グロス予算', ja: 'グロス予算' },
     'rv.margin': { zh: 'マージン', ja: 'マージン' },
     'rv.start': { zh: '开始日', ja: '開始日' },
     'rv.end': { zh: '结束日', ja: '終了日' },
-    'rv.workday': { zh: '作业日（校正基准日）', ja: '作業日（校正の基準日）' },
+    'rv.workday': { zh: '作业日（セルフチェック基准日）', ja: '作業日（セルフチェック基準日）' },
     'rv.type': { zh: '报告类型', ja: 'レポート種別' },
     'rv.typeAuto': { zh: '自动判定（按文件名）', ja: '自動判定（ファイル名）' },
     'rv.typeFinal': { zh: '掲載終了レポート', ja: '掲載終了レポート' },
     'rv.typeFlash': { zh: '速报值', ja: '速報値' },
-    'rv.cpPending': { zh: '判定在「校正」后（现在还未比对）', ja: '「校正する」で判定します（未比較）' },
+    'rv.cpPending': { zh: '判定在「セルフチェック」后（现在还未比对）', ja: '「セルフチェックする」で判定します（未比較）' },
     'rv.reach': { zh: 'Reach（手输入・任意）', ja: 'Reach（手入力・任意）' },
     'rv.note': { zh: '备注', ja: 'メモ' },
-    'rv.c3': { zh: '执行校正', ja: '校正の実行' },
-    'rv.c4': { zh: '校正结果', ja: '校正結果' },
-    'rv.resHint': { zh: '左侧放入文件后按「校正」，这里按业务项目各显示一条结论（异常优先）。点一行展开，可看两版・各 Sheet 的依据。', ja: '左でファイルを入れて「校正する」を押すと、業務項目ごとに結論が 1 行ずつ並びます（異常が上）。行を押すと両版・各シートの根拠が開きます。' },
-    'rv.go': { zh: '校正', ja: '校正する' },
+    'rv.c3': { zh: '执行セルフチェック', ja: 'セルフチェックの実行' },
+    'rv.c4': { zh: 'セルフチェック结果', ja: 'セルフチェック結果' },
+    'rv.resHint': { zh: '左侧放入文件后按「セルフチェック」，这里按业务项目各显示一条结论（异常优先）。点一行展开，可看两版・各 Sheet 的依据。', ja: '左でファイルを入れて「セルフチェックする」を押すと、業務項目ごとに結論が 1 行ずつ並びます（異常が上）。行を押すと両版・各シートの根拠が開きます。' },
+    'rv.go': { zh: 'セルフチェック', ja: 'セルフチェックする' },
     'rv.reset': { zh: '重置', ja: 'リセット' },
     'rv.foot': { zh: '只读：不改写、不保存上传的文件；图片按 Excel 的实际显示宽度（cm・小数 2 位）比较。同一项目跨版本・跨 Sheet 汇总为 1 条，展开可看全部证据。', ja: '読み取り専用：アップロードした冊子を書き換えず保存もしません。画像は Excel の実表示幅（cm・小数 2 桁）で比較します。同じ項目は版・シートをまたいで 1 行にまとめ、展開で全根拠が見えます。' },
 
-    'rv.st.pick': { zh: '请放入函数版或非函数版（1 份即可校正）', ja: '関数版または非関数版を入れてください（1 冊から校正できます）' },
-    'rv.st.one': { zh: '还差 1 份（{0}）：现在也可以校正，配对项会显示「待上传」', ja: 'あと 1 冊（{0}）：このままでも校正できます（対になる項目は「アップロード待ち」）' },
-    'rv.st.ready': { zh: '可以校正', ja: '校正できます' },
-    'rv.st.run': { zh: '校正中…（含函数版→非函数版推导）', ja: '校正中…（関数版→非関数版の導出も実行します）' },
-    'rv.st.done': { zh: '校正完成（{0} 秒）', ja: '校正が終わりました（{0} 秒）' },
-    'rv.st.fail': { zh: '校正失败', ja: '校正に失敗しました' },
+    'rv.st.pick': { zh: '请放入函数版或非函数版（1 份即可セルフチェック）', ja: '関数版または非関数版を入れてください（1 冊からセルフチェックできます）' },
+    'rv.st.one': { zh: '还差 1 份（{0}）：现在也可以セルフチェック，配对项会显示「待上传」', ja: 'あと 1 冊（{0}）：このままでもセルフチェックできます（対になる項目は「アップロード待ち」）' },
+    'rv.st.ready': { zh: '可以セルフチェック', ja: 'セルフチェックできます' },
+    'rv.st.run': { zh: 'セルフチェック中…（含函数版→非函数版推导）', ja: 'セルフチェック中…（関数版→非関数版の導出も実行します）' },
+    'rv.st.done': { zh: 'セルフチェック完成（{0} 秒）', ja: 'セルフチェックが終わりました（{0} 秒）' },
+    'rv.st.fail': { zh: 'セルフチェック失败', ja: 'セルフチェックに失敗しました' },
     'rv.st.invalid': { zh: '文件已更换，上次结果已失效', ja: 'ファイルが変わったため、前回の結果は無効です' },
 
     'rv.f.needFunc': { zh: '还没有函数版', ja: '関数版が未読込' },
@@ -14010,7 +14010,7 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
     'rv.sum': { zh: '错误 {0}／警告 {1}／需人工确认 {2}／通过 {3}／未能验证 {4}', ja: 'エラー {0}／警告 {1}／要確認 {2}／通過 {3}／未検証 {4}' },
     'rv.passHint': { zh: '展开查看 {0} 项通过内容', ja: '{0} 件の通過内容を開く' },
     'rv.noFinding': { zh: '没有需要修正的项目。', ja: '修正が必要な項目はありません。' },
-    'rv.allPass': { zh: '校正完成：{0} 项全部通过', ja: '校正完了：{0} 項目すべて通過' },
+    'rv.allPass': { zh: 'セルフチェック完成：{0} 项全部通过', ja: 'セルフチェック完了：{0} 項目すべて通過' },
     'rv.itOk': { zh: '正常（{0} 份证据）', ja: '正常（根拠 {0} 件）' },
     'rv.itErr': { zh: '错误 {0} 处', ja: 'エラー {0} 件' },
     'rv.itWarn': { zh: '需确认 {0} 处', ja: '要確認 {0} 件' },
@@ -14120,8 +14120,8 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
       ja: a => 'CP「' + a[0] + '」：Click Total を読めません（' + a[1] + '）。誤貼りチェックを実行できません',
     },
     'p.reachUnreadable': {
-      zh: a => 'CP「' + a[0] + '」：工作簿里的 Reach 为空或不是数值（' + a[1] + '）。请在成品里填写 Reach 后重新校正',
-      ja: a => 'CP「' + a[0] + '」：ワークブックの Reach が空／数値ではありません（' + a[1] + '）。成品に Reach を入れてから再校正してください',
+      zh: a => 'CP「' + a[0] + '」：工作簿里的 Reach 为空或不是数值（' + a[1] + '）。请在成品里填写 Reach 后重新セルフチェック',
+      ja: a => 'CP「' + a[0] + '」：ワークブックの Reach が空／数値ではありません（' + a[1] + '）。成品に Reach を入れてから再セルフチェックしてください',
     },
     'p.reachNeedFunc': { zh: a => 'CP「' + a[0] + '」：非函数版没有保留 Reach，防误粘贴判定需要函数版（待上传函数版）', ja: a => 'CP「' + a[0] + '」：非関数版には Reach が残らないため、誤貼り判定には関数版が必要（関数版のアップロード待ち）' },
     'p.reachInputInvalid': {
