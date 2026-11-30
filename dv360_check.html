@@ -939,6 +939,7 @@ function releaseDvCheckLock(){
     button.disabled = false;
     button.style.opacity = '';
     button.style.cursor = 'pointer';
+    button.textContent = '🔍 チェック開始';
   }
 }
 
@@ -2713,11 +2714,20 @@ async function readWorkbookSheetMetadata(data){
   }
 }
 
+// 2026-11-30 NO001: DV360 校正は「共通ブラックリスト」を入力として参照しない
+// （コード参照 0 件・数式参照 0 件。定義名は _xlnm._FilterDatabase のみ）。
+// 実案件では使用範囲が A1:BG1048576（宣言 61,865,984 セル / 実セル 42,764）まで拡張され、
+// sheet_to_json が全範囲 1,048,576 行を展開してメインスレッドが停止する。
+// 表示・非表示に関わらず、名称完全一致で解析（XLSX.read）前に除外する。
+const SETTING_SHEET_EXCLUDED_EXACT=['共通ブラックリスト'];
+
 function getKnownUnusedHiddenSheets(sheetNames,sheetVisibility){
   // YouTubeの参照/比較処理は「アフィニティカテゴリ」等を使うが、
   // 「カテゴリターゲティング」は現行パーサーの入力ではない。未知Sheetは除外しない。
-  if(detectMediaType(sheetNames)!=='youtube') return [];
-  return (sheetNames||[]).filter(name=>name==='カテゴリターゲティング'&&Number(sheetVisibility[name]||0)>0);
+  // 除外は名称完全一致のみ。部分一致・キーワード判定は行わない。
+  const exactExcluded=(sheetNames||[]).filter(name=>SETTING_SHEET_EXCLUDED_EXACT.includes(name));
+  if(detectMediaType(sheetNames)!=='youtube') return exactExcluded;
+  return exactExcluded.concat((sheetNames||[]).filter(name=>name==='カテゴリターゲティング'&&Number(sheetVisibility[name]||0)>0));
 }
 
 function workbookReferencesSheetName(workbook,sheetName){
@@ -5740,6 +5750,15 @@ async function runCheck(){
   const progress=document.getElementById('progress');
   const log=(msg)=>{console.log('[DV360]',msg);progress.textContent='⏳ '+msg;};
   progress.classList.add('show');
+  // 2026-11-30 NO001: 処理中表示。10秒を超えたらデータ量注意メッセージを追記する。
+  log('チェック処理中...');
+  if(checkButton) checkButton.textContent='🔍 チェック処理中...';
+  const slowNoticeTimer=setTimeout(()=>{
+    if(!dvCheckRunning) return;
+    if(!progress||/データ量が多い/.test(progress.textContent)) return;
+    progress.classList.add('show');
+    progress.textContent+='（データ量が多いため、処理に時間がかかっています。）';
+  },10000);
   ['result-table-wrap','stats-bar','filter-bar','level-tab-bar'].forEach(id=>
     document.getElementById(id).classList.remove('show'));
 
@@ -5922,6 +5941,7 @@ async function runCheck(){
     progress.textContent='❌ エラー: '+err.message;
     console.error('[DV360]',err);
   } finally {
+    clearTimeout(slowNoticeTimer);
     releaseDvCheckLock();
   }
 }
@@ -9905,6 +9925,28 @@ function compareLI_Display(s,d){
   ];
 }
 
+// ── 2026-11-30 NO001: LI「入札戦略」の明示対応表 ──
+// 設定表の入札戦略表記 → SDF Bid Strategy Type/Unit の等価候補（正規化後の完全一致のみ）。
+// 「CPC を含む」等の部分一致は禁止（Target CPM 等を誤って一致扱いしないため）。
+const LI_BID_STRATEGY_SDF_EQUIVALENTS={
+  'クリック数を最大化':['TARGETCPC/','CPC/','MINIMIZE/CPC','/CPC'],
+};
+function normalizeLiBidSdfStrategyKey(typeValue,unitValue){
+  const norm=value=>normalizeDisplayHeader(value===null||value===undefined?'':value).toUpperCase();
+  return norm(typeValue)+'/'+norm(unitValue);
+}
+function compareLiBidStrategyEquivalence(settingText,downloadType,downloadUnit){
+  const setting=normalizeDisplayHeader(settingText===null||settingText===undefined?'':settingText);
+  if(!setting) return '';
+  const equivalents=LI_BID_STRATEGY_SDF_EQUIVALENTS[setting];
+  if(!equivalents) return '';
+  const type=normalizeDisplayHeader(downloadType===null||downloadType===undefined?'':downloadType);
+  const unit=normalizeDisplayHeader(downloadUnit===null||downloadUnit===undefined?'':downloadUnit);
+  // SDF 側が未取得（Type/Unit とも空）のときは従来規則に委ねる。
+  if(!type&&!unit) return '';
+  return equivalents.includes(normalizeLiBidSdfStrategyKey(downloadType,downloadUnit))?'ok':'mismatch';
+}
+
 // ── 修正1: compareLI の dVal 記述ミスを全修正 ──
 function compareLI(s,d){
   if(!s||!d) return [];
@@ -9989,8 +10031,14 @@ function compareLI(s,d){
   } else if(!sBilling&&!dBidStrat) billingResult='ok';
   // DGC（Demand Gen）では設定表の当該列は「入札戦略」。列名と内容を一致させる。
   const dgcLi=normVideoType(sf.videoType||'')==='demand_gen'||normVideoType(df.type||'')==='demand_gen';
+  // 2026-11-30 NO001: 入札戦略は課金形態(billing)とは別の明示対応表で判定する。
+  // 「クリック数を最大化」= SDF「Target CPC」/「CPC」/「Minimize + Unit:CPC」。
+  // 対応表に無い組み合わせ・SDF未取得は従来の billing 判定(billingResult)をそのまま使う。
+  const liBidStrategyResult=dgcLi
+    ?(compareLiBidStrategyEquivalence(sf.bidStrategy,df.bidStrategyType,df.bidStrategyUnit)||billingResult)
+    :billingResult;
   items.push({label:dgcLi?'入札戦略':'課金形態', key:dgcLi?'入札戦略':'課金形態',
-    sVal:(dgcLi&&sf.bidStrategy?sf.bidStrategy:sf.billing)||'', dVal:df.bidStrategyType||'', result:billingResult,
+    sVal:(dgcLi&&sf.bidStrategy?sf.bidStrategy:sf.billing)||'', dVal:df.bidStrategyType||'', result:liBidStrategyResult,
     sourceSdfFields:['TrueView Bid Strategy Type','Bid Strategy Type']});
 
   // YouTube / TrueView の実入札は AdGroup の Bid Cost で判定する。
