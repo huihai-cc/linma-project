@@ -90,6 +90,11 @@
     .tver-csv-extra li{margin:4px 0}
     .tver-csv-extra code{font-family:Consolas,'Courier New',monospace;font-size:13px;color:#1b3a4b}
     .tver-csv-extra details summary{cursor:pointer}
+    /* NO001-FIX2：参考項目の表はスクロール容器内で見出しが行を覆わないよう固定を解除する。 */
+    .tver-csv-reference th{position:static;top:auto;z-index:auto}
+    #tver-page .tver-csv-field-coverage-field{margin:6px 0;padding-top:6px;border-top:1px solid #dce5e9}
+    #tver-page .tver-csv-field-coverage-entry{margin:4px 0;padding:6px 8px;background:#fff;border-left:3px solid #b26a00}
+    #tver-page .tver-csv-field-coverage-copy{margin:6px 0;padding:6px 10px;border:1px solid #607d8b;border-radius:4px;background:#fff;cursor:pointer}
   </style>
 <style>
     /* 20261123_NO001：Group 名称セルの根拠表示（行番号・候補）。本文 13px 以上・コントラスト 4.5:1 以上。 */
@@ -315,6 +320,54 @@
   // （インプレッション計測地点。主にポーズ広告向け）が追加された。
   // 既存 61 列は「必須」、追加列は「既知の任意列」として扱う。列数の一致は識別条件にしない。
   const TVER_CSV_OPTIONAL_HEADERS = ['tracking_url_impression'];
+
+  // Exact CSV-to-entity scope. Unknown field names have no owner-level guess.
+  const TVER_CSV_FIELD_LEVELS=Object.freeze({
+    campaign_name:'Campaign',start_datetime:'Campaign',end_datetime:'Campaign',budget_type:'Campaign',budget:'Campaign',daily_budget:'Campaign',hourly_bid_weight:'Campaign',campaign_status:'Campaign',consumption_type:'Campaign',cv_point:'Campaign',report_target_flag:'Campaign',campaign_id:'Campaign',
+    tver_video_duration:'Ad Group',adgroup_name:'Ad Group',adgroup_start_datetime:'Ad Group',adgroup_end_datetime:'Ad Group',daily_freq_cap:'Ad Group',auction_type:'Ad Group',price:'Ad Group',adgroup_status:'Ad Group',device:'Ad Group',media:'Ad Group',local_broadcaster:'Ad Group',bls_start_datetime:'Ad Group',bls_end_datetime:'Ad Group',contact_bls_survey_id:'Ad Group',non_contact_bls_survey_id:'Ad Group',gender:'Ad Group',start_age:'Ad Group',end_age:'Ad Group',pref:'Ad Group',city:'Ad Group',affinity:'Ad Group',demography:'Ad Group',annual_income:'Ad Group',tv_usage_tendency:'Ad Group',carrier:'Ad Group',uid_suffix:'Ad Group',genre:'Ad Group',genre_exclude:'Ad Group',subgenre:'Ad Group',subgenre_exclude:'Ad Group',contents_group:'Ad Group',bid_segment:'Ad Group',upload_segment_expansion_threshold:'Ad Group',bid_segment_exclude:'Ad Group',dmp_segment:'Ad Group',dmp_segment_expansion_threshold:'Ad Group',dmp_segment_exclude:'Ad Group',store_segment:'Ad Group',bls_store_segment:'Ad Group',adgroup_id:'Ad Group',
+    creative_id:'Ad',creative_name:'Ad',url:'Ad',tracking_url_impression:'Ad',tracking_url_start:'Ad',tracking_url_first_quartile:'Ad',tracking_url_midpoint:'Ad',tracking_url_third_quartile:'Ad',tracking_url_complete:'Ad',start_time:'Ad',end_time:'Ad',status:'Ad',ad_id:'Ad',
+  });
+  const TVER_CSV_FIELD_LOGICAL_FIELDS=Object.freeze({start_age:'age',end_age:'age'});
+  const TVER_CSV_FIELD_UNMAPPED=new Set(['daily_freq_cap','bls_start_datetime','bls_end_datetime','contact_bls_survey_id','non_contact_bls_survey_id','city','carrier','bls_store_segment']);
+  const TVER_CSV_FIELD_DISPLAY_ONLY=Object.freeze({
+    auction_type:'TVER_AUCTION_TYPE_DISPLAY_ONLY',
+    tracking_url_impression:'TVER_IMPRESSION_EMPTY_ALLOWED_SUMMARY_ONLY',
+    creative_id:'SYSTEM_GENERATED_CREATIVE_ID_NOT_SETTING_FIELD',
+  });
+  const TVER_CSV_FIELD_IGNORE_APPROVED=Object.freeze({});
+
+  function tverCsvFieldCoveragePolicy(field){
+    const name=String(field ?? '');
+    const level=TVER_CSV_FIELD_LEVELS[name] || 'CSV';
+    const logicalField=TVER_CSV_FIELD_LOGICAL_FIELDS[name] || name;
+    if(Object.hasOwn(TVER_CSV_FIELD_IGNORE_APPROVED,name)) return {field:name,level,logicalField,status:'IGNORE_APPROVED',reason:TVER_CSV_FIELD_IGNORE_APPROVED[name]};
+    if(Object.hasOwn(TVER_CSV_FIELD_DISPLAY_ONLY,name)) return {field:name,level,logicalField,status:'DISPLAY_ONLY',reason:TVER_CSV_FIELD_DISPLAY_ONLY[name]};
+    if(!Object.hasOwn(TVER_CSV_FIELD_LEVELS,name) || TVER_CSV_FIELD_UNMAPPED.has(name)) return {field:name,level,logicalField,status:'UNMAPPED',reason:'NO_CONFIRMED_FIELD_RULE'};
+    return {field:name,level,logicalField,status:'COMPARE',reason:''};
+  }
+
+  function tverCsvCoverageFieldLabel(field){
+    if(field==='tv_usage_tendency') return 'テレビ視聴傾向';
+    return TVER_COMPARE_FIELD_LABELS[field] || field;
+  }
+
+  function tverCsvCoverageMetadata(field,policy){
+    const mapped=TVER_CSV_FIELD_LOGICAL_FIELDS[field] || field;
+    let transform='既存のフィールド別比較規則。原値とCSVセル出典を保持';
+    if(field==='tv_usage_tendency') transform='CSV 1/2/3 を厳密に ローテレ/ハイテレ/その他 へ対応。設定表は テレビ視聴傾向● の実セル値を読む';
+    else if(field==='start_age' || field==='end_age') transform='start_age と end_age を年齢 logicalField に統合';
+    else if(field==='auction_type') transform='既存確認済みルール：比較せず参考表示';
+    else if(field==='tracking_url_impression') transform='既存確認済みルール：空白許容、Impression 件数のみ表示';
+    else if(policy.status==='UNMAPPED') transform='確認済み業務ルールなし。値を変換せず未処理として提示';
+    return {
+      settingLabel:tverCsvCoverageFieldLabel(field),
+      sourceRead:'parseCsvText() rawHeaders/rows[].columns → buildRegisterTree() field=' + field,
+      transformLogic:transform,
+      frontendOutput:policy.status==='DISPLAY_ONLY' ? '結果範囲 summary / 参考表示' : policy.status==='UNMAPPED' ? 'CSV 未処理項目（展開）' : 'renderTverRun() の ' + policy.level + ' 結果表',
+      downloadOutput:'buildTverResultCsv() 全件。未処理記録は CSV_FIELD_COVERAGE_GUARD として独立追記',
+      logicalField:mapped,
+    };
+  }
   const REGISTER_HEADERS_KNOWN = [...REGISTER_HEADERS_61, ...TVER_CSV_OPTIONAL_HEADERS];
   const EDIT_HEADERS_KNOWN = [...EDIT_HEADERS_61, ...TVER_CSV_OPTIONAL_HEADERS];
 
@@ -2011,6 +2064,13 @@
       const expansion=normal && resolveSettingDmpExpansionForComparison(normal);
       fields.dmp_segment_expansion_threshold=dmpBlank ? gpRule('dmp_segment_expansion_threshold','',contact ? 59 : 61)
         : tverSurveyContract(branch.expansion || expansion.rawValue,branch.expansion || expansion.canonicalValue,[referenceSource,...expansion.sourceEvidence,tverSurveyRuleSource('dmp_segment_expansion_threshold','広告配信と同じ',61)],'TVER_SURVEY_SP_DMP_EXPANSION',!branch.expansion && !expansion.comparable ? 'SURVEY_DMP_EXPANSION_UNCONFIRMED' : null);
+      const tvUsage=contact ? null : normal ? resolveSettingTargetingForComparison(normal,'tv_usage_tendency') : null;
+      if(contact) fields.tv_usage_tendency=gpRule('tv_usage_tendency','',59);
+      else if(tvUsage && tvUsage.comparable) fields.tv_usage_tendency=tverSurveyContract(tvUsage.rawValue,tvUsage.canonicalValue,
+        [...tvUsage.sourceEvidence,referenceSource,tverSurveyRuleSource('tv_usage_tendency','広告配信と同じテレビ視聴傾向●',61)],'TVER_SURVEY_SP_TARGETING_TV_USAGE_TENDENCY');
+      else fields.tv_usage_tendency=tverSurveyContract(tvUsage && tvUsage.rawValue || '',null,
+        [...(tvUsage && tvUsage.sourceEvidence || []),referenceSource,tverSurveyRuleSource('tv_usage_tendency','広告配信と同じテレビ視聴傾向●',61)],
+        'TVER_SURVEY_SP_TARGETING_TV_USAGE_TENDENCY','SURVEY_TV_USAGE_SOURCE_UNCONFIRMED');
       // marker／业务值／ID槽与第4槽备注分离；业务文本无法取ID时必须保留需确认。
       const targetRecord=normal && model.sourceIndex.targetingByNumber[branch.number];
       const audienceField=targetRecord && targetRecord.rawFields['興味関心●'];
@@ -2446,6 +2506,12 @@
       const targetingFields=targeting && targeting.state==='unique' ? targeting.fields : {};
       const targetingSourceRefs=targeting && targeting.state==='unique' ? targeting.sourceRefs : {};
       const targetingEvidence=targeting && targeting.state==='unique' ? targetingSourceEvidence(targeting) : { fields:{}, rawFields:{} };
+      // Preserve explicit blank cells for this field so "not specified + CSV value" remains distinguishable from no evidence.
+      const tvUsageRawField=targeting && targeting.rawFields && targeting.rawFields['テレビ視聴傾向●'];
+      if(tvUsageRawField){
+        const tvUsageSlots=(tvUsageRawField.occurrences || []).flatMap(occurrence=>(occurrence.slots || []).map(slot=>slot && slot.source).filter(Boolean));
+        targetingEvidence.rawFields['テレビ視聴傾向●']=uniqueSourceRefs([...(targetingEvidence.rawFields['テレビ視聴傾向●'] || []),...tvUsageSlots]);
+      }
       if(!targeting) diagnostics.push({ code:'SETTING_TARGETING_REFERENCE_NOT_FOUND', targetingNumber, sheetName:candidate.sheetName, rowNumber });
       if(targeting && targeting.state!=='unique') diagnostics.push({ code:'SETTING_TARGETING_REFERENCE_AMBIGUOUS', targetingNumber, sheetName:candidate.sheetName, rowNumber });
       // NEW FMT：主業務表 row-level「デバイス」列（存在かつ非空）が authoritative。
@@ -3250,7 +3316,7 @@
 
   const TVER_A16_COMPARE_FIELDS=new Set(['campaign_name', 'creative_name', 'start_datetime', 'end_datetime', 'adgroup_start_datetime', 'adgroup_end_datetime', 'budget', 'daily_budget', 'price', 'device', 'campaign_status', 'adgroup_status']);
   // A17-2：仅用于 ADG Targeting 的 Compare 输出；不参与 parser、实体匹配或既有 A16 字段。
-  const TVER_A17_TARGETING_COMPARE_FIELDS=new Set(['media', 'local_broadcaster', 'pref', 'gender', 'age', 'annual_income', 'demography', 'uid_suffix', 'genre_exclude', 'subgenre', 'subgenre_exclude']);
+  const TVER_A17_TARGETING_COMPARE_FIELDS=new Set(['media', 'local_broadcaster', 'pref', 'gender', 'age', 'annual_income', 'demography', 'tv_usage_tendency', 'uid_suffix', 'genre_exclude', 'subgenre', 'subgenre_exclude']);
   const TVER_EVIDENCE_STATES=new Set(['available', 'unavailable', 'not_provided', 'ambiguous']);
   const TVER_COMPARE_FIELD_LABELS={
     campaign_name:'キャンペーン名', start_datetime:'開始日時', end_datetime:'終了日時', adgroup_start_datetime:'GP開始日時', adgroup_end_datetime:'GP終了日時', budget:'総予算', daily_budget:'日予算', budget_type:'予算タイプ', hourly_bid_weight:'時間毎予算割合', campaign_status:'キャンペーンステータス', consumption_type:'予算消化タイプ', cv_point:'CVポイント', report_target_flag:'レポート対象',
@@ -3258,12 +3324,13 @@
     media:'放送局', local_broadcaster:'ローカル局', pref:'都道府県', gender:'性別', age:'年齢', annual_income:'世帯年収', demography:'デモグラフィック', uid_suffix:'ASR', genre:'番組ジャンル（指定）', genre_exclude:'番組ジャンル（除外）', subgenre:'番組サブジャンル（指定）', subgenre_exclude:'番組サブジャンル（除外）', contents_group:'コンテンツグループ', dmp_segment:'DMPセグメント', dmp_segment_exclude:'DMP除外セグメント', dmp_segment_expansion_threshold:'DMPセグメント拡張値', status:'広告ステータス', other_settings_adg:'その他設定(ADG)',
     creative_name:'素材名', url:'遷移先URL', tracking_url_start:'計測URL（開始）', tracking_url_first_quartile:'計測URL（25%）', tracking_url_midpoint:'計測URL（50%）', tracking_url_third_quartile:'計測URL（75%）', tracking_url_complete:'計測URL（100%）', tracking_url_impression:'計測URL（インプレッション）', creative_id:'素材ID', start_time:'開始時間', end_time:'終了時間', entity:'エンティティ',
   };
+  TVER_COMPARE_FIELD_LABELS.tv_usage_tendency='テレビ視聴傾向';
   const TVER_COMPARE_FIELD_LABELS_ZH=Object.freeze({
     campaign_name:'Campaign名称',start_datetime:'Campaign开始时间',end_datetime:'Campaign结束时间',adgroup_start_datetime:'广告组开始时间',adgroup_end_datetime:'广告组结束时间',
     budget:'总预算',daily_budget:'日预算',budget_type:'预算类型',hourly_bid_weight:'小时预算比例',campaign_status:'Campaign状态',consumption_type:'预算消耗方式',cv_point:'转化点',report_target_flag:'报表统计',
     device:'投放设备',price:'竞价单价',auction_type:'竞价方式（参考）',store_segment:'数据蓄积（普通投放）',bls_store_segment:'BLS数据蓄积',full_frequency_cap:'FQ频次',fq_name:'FQ名称',fq_object:'FQ对象',fq_period:'FQ周期',
     adgroup_status:'广告组状态',adgroup_name:'广告组名称',bid_segment:'竞价分群',bid_segment_exclude:'竞价排除分群',affinity:'兴趣类别',dmp_segment:'DMP分群',dmp_segment_exclude:'DMP排除分群',dmp_segment_expansion_threshold:'DMP分群扩展值',
-    media:'放送局',local_broadcaster:'地方频道',pref:'地区',gender:'性别',age:'年龄',annual_income:'家庭年收入',demography:'人口属性',uid_suffix:'ASR',genre:'节目类型（指定）',genre_exclude:'节目类型（排除）',subgenre:'节目子类型（指定）',subgenre_exclude:'节目子类型（排除）',contents_group:'内容组',upload_segment_expansion_threshold:'竞价分群扩展值',status:'素材状态',other_settings_adg:'其他设置（广告组）',
+    media:'放送局',local_broadcaster:'地方频道',pref:'地区',gender:'性别',age:'年龄',annual_income:'家庭年收入',demography:'人口属性',tv_usage_tendency:'电视收视倾向',uid_suffix:'ASR',genre:'节目类型（指定）',genre_exclude:'节目类型（排除）',subgenre:'节目子类型（指定）',subgenre_exclude:'节目子类型（排除）',contents_group:'内容组',upload_segment_expansion_threshold:'竞价分群扩展值',status:'素材状态',other_settings_adg:'其他设置（广告组）',
     creative_name:'素材名称',url:'落地页URL',tracking_url_start:'计测URL（开始）',tracking_url_first_quartile:'计测URL（25%）',tracking_url_midpoint:'计测URL（50%）',tracking_url_third_quartile:'计测URL（75%）',tracking_url_complete:'计测URL（100%）',tracking_url_impression:'计测URL（Impression）',creative_id:'素材ID',start_time:'开始时间',end_time:'结束时间',entity:'对象',
   });
 
@@ -3664,11 +3731,11 @@
   const TVER_A17_TARGETING_CSV_FIELD_MAP={
     'edit-with-ids':{
       media:'media', local_broadcaster:'local_broadcaster', pref:'pref', gender:'gender',
-      start_age:'start_age', end_age:'end_age', annual_income:'annual_income', demography:'demography', uid_suffix:'uid_suffix', genre_exclude:'genre_exclude', subgenre_exclude:'subgenre_exclude',
+      start_age:'start_age', end_age:'end_age', annual_income:'annual_income', demography:'demography', tv_usage_tendency:'tv_usage_tendency', uid_suffix:'uid_suffix', genre_exclude:'genre_exclude', subgenre_exclude:'subgenre_exclude',
     },
     'register-without-ids':{
       media:'media', local_broadcaster:'localBroadcaster', pref:'pref', gender:'gender',
-      start_age:'startAge', end_age:'endAge', annual_income:'annual_income', demography:'demography', uid_suffix:'uid_suffix', genre_exclude:'genreExclude', subgenre_exclude:'subgenreExclude',
+      start_age:'startAge', end_age:'endAge', annual_income:'annual_income', demography:'demography', tv_usage_tendency:'tv_usage_tendency', uid_suffix:'uid_suffix', genre_exclude:'genreExclude', subgenre_exclude:'subgenreExclude',
     },
   };
   // Register 的 entity.fields 沿用 camelCase，而既有 sourceRefs / sourceEvidence.fields 保留 CSV 原始 snake_case。
@@ -3676,11 +3743,11 @@
   const TVER_A17_TARGETING_CSV_EVIDENCE_FIELD_MAP={
     'edit-with-ids':{
       media:'media', local_broadcaster:'local_broadcaster', pref:'pref', gender:'gender',
-      start_age:'start_age', end_age:'end_age', annual_income:'annual_income', demography:'demography', uid_suffix:'uid_suffix', genre_exclude:'genre_exclude', subgenre_exclude:'subgenre_exclude',
+      start_age:'start_age', end_age:'end_age', annual_income:'annual_income', demography:'demography', tv_usage_tendency:'tv_usage_tendency', uid_suffix:'uid_suffix', genre_exclude:'genre_exclude', subgenre_exclude:'subgenre_exclude',
     },
     'register-without-ids':{
       media:'media', local_broadcaster:'local_broadcaster', pref:'pref', gender:'gender',
-      start_age:'start_age', end_age:'end_age', annual_income:'annual_income', demography:'demography', uid_suffix:'uid_suffix', genre_exclude:'genre_exclude', subgenre_exclude:'subgenre_exclude',
+      start_age:'start_age', end_age:'end_age', annual_income:'annual_income', demography:'demography', tv_usage_tendency:'tv_usage_tendency', uid_suffix:'uid_suffix', genre_exclude:'genre_exclude', subgenre_exclude:'subgenre_exclude',
     },
   };
 
@@ -3774,6 +3841,16 @@
   function tverA17GenderCanonical(rawValue){
     const raw=strictText(rawValue).trim().replace(/^○\s*/, '');
     return ({ 男性:'1', 女性:'2', その他:'3', '1':'1', '2':'2', '3':'3' })[raw] || null;
+  }
+
+  // NO001-TV-COVERAGE: exact confirmed mappings only; CSV values are never inferred from names.
+  function normalizeTverTvUsage(rawValue, sourceKind){
+    const raw=strictText(rawValue).trim();
+    if(raw==='') return '';
+    const mapping=sourceKind==='setting'
+      ? { 'ローテレ層':'1', 'ローテレ':'1', 'ハイテレ層':'2', 'ハイテレ':'2', 'その他':'3' }
+      : { '1':'1', '2':'2', '3':'3' };
+    return Object.prototype.hasOwnProperty.call(mapping,raw) ? mapping[raw] : null;
   }
 
   const TVER_C3_C4_4D_TARGETING_SPECS=Object.freeze({
@@ -4301,6 +4378,30 @@
       const selected=tverA17UniqueBusinessCandidate(candidates);
       if(!selected.unique) return tverA17TargetingResult({ rawValue:tverA17BusinessRawValue(selected.sources), evidenceState:'ambiguous', sourceEvidence:selected.sources, ruleBasis:'TVER_A17_2_LOCAL_BROADCASTER_FULL_SELECTION', diagnostics:[{ code:'LOCAL_BROADCASTER_CONFLICTING_EXPRESSION' }], shouldGenerate:true });
       return tverA17TargetingResult({ rawValue:strictText(selected.candidate.source.rawValue), canonicalValue:selected.candidate.canonicalValue, evidenceState:'available', comparable:true, primarySource:selected.candidate.source, sourceEvidence:selected.sources, derivedFrom:selected.sources, ruleBasis:'TVER_C3_C4_3_LOCAL_BROADCASTER_FULL_SELECTION', diagnostics:[], shouldGenerate:true });
+    }
+    if(field==='tv_usage_tendency'){
+      const sources=tverA17TargetingSources(entity, 'テレビ視聴傾向●');
+      if(!sources.length) return tverA17TargetingResult({ ruleBasis:'TVER_A17_TV_USAGE_TENDENCY_EXACT_MAPPING', diagnostics:[{ code:'SETTING_TV_USAGE_TENDENCY_NOT_PROVIDED' }] });
+      const values=sources.filter(source=>{
+        const raw=strictText(source && source.rawValue).trim();
+        return raw!=='' && raw!=='○';
+      });
+      if(!values.length) return tverA17TargetingResult({ rawValue:'',canonicalValue:'',evidenceState:'available',comparable:true,
+        primarySource:sources[0],sourceEvidence:sources,derivedFrom:sources,
+        ruleBasis:'TVER_A17_TV_USAGE_TENDENCY_EXACT_MAPPING',diagnostics:[],shouldGenerate:true });
+      const candidates=values.map(source=>({source,canonicalValue:normalizeTverTvUsage(source.rawValue,'setting')}));
+      const semanticKeys=new Set(candidates.map(candidate=>candidate.canonicalValue===null
+        ? 'unknown:'+String(candidate.source.rawValue).trim() : 'canonical:'+candidate.canonicalValue));
+      const selected=candidates[0];
+      if(semanticKeys.size!==1 || selected.canonicalValue===null) return tverA17TargetingResult({
+        rawValue:tverA17BusinessRawValue(values),evidenceState:'ambiguous',comparable:false,
+        primarySource:selected.source,sourceEvidence:sources,derivedFrom:sources,
+        ruleBasis:'TVER_A17_TV_USAGE_TENDENCY_EXACT_MAPPING',
+        diagnostics:[{code:semanticKeys.size!==1 ? 'SETTING_TV_USAGE_TENDENCY_CONFLICT' : 'SETTING_TV_USAGE_TENDENCY_UNKNOWN_ENCODING'}],shouldGenerate:true,
+      });
+      return tverA17TargetingResult({rawValue:String(selected.source.rawValue),canonicalValue:selected.canonicalValue,
+        evidenceState:'available',comparable:true,primarySource:selected.source,sourceEvidence:sources,derivedFrom:sources,
+        ruleBasis:'TVER_A17_TV_USAGE_TENDENCY_EXACT_MAPPING',diagnostics:[],shouldGenerate:true});
     }
     if(field==='pref'){
       const sources=tverA17TargetingSources(entity, '都道府県/市区町村●');
@@ -4959,6 +5060,7 @@
       return viaNames!==null ? viaNames : tverA17CanonicalIdSet(rawSubgenre, 'subgenre');
     }
     if(field==='gender') return tverA17GenderCanonical(csvValue);
+    if(field==='tv_usage_tendency') return normalizeTverTvUsage(csvValue,'csv');
     if(TVER_C3_C4_4D_TARGETING_SPECS[field]) return tverA17CsvEvidenceState(schemaKind, field, csvEntity)==='available'
       ? tverC344CsvCanonical(field, csvValue) : null;
     return tverA17CanonicalIdSet(csvValue, field==='subgenre_exclude' ? 'subgenre' : field);
@@ -4977,6 +5079,7 @@
       const endEvidence=tverA17CsvEvidence(entity, schemaKind, 'end_age');
       return startEvidence.length && endEvidence.length ? 'available' : 'unavailable';
     }
+    if(logicalField==='tv_usage_tendency') return tverA17CsvEvidence(entity,schemaKind,logicalField).length ? 'available' : 'unavailable';
     if(TVER_C3_C4_4D_TARGETING_SPECS[logicalField]) return tverA17CsvEvidence(entity, schemaKind, logicalField).length ? 'available' : 'unavailable';
     return 'available';
   }
@@ -5058,6 +5161,28 @@
       if(ageGuard){
         comparisonStatus=ageGuard.comparisonStatus;
         conservativeReason=ageGuard.reason;
+      }else if(field==='tv_usage_tendency'){
+        const settingRaw=String(resolved.rawValue ?? '').trim();
+        const csvRaw=String(csvValue ?? '').trim();
+        const settingEmpty=settingRaw==='' && (resolved.canonicalValue==='' || resolved.evidenceState==='not_provided');
+        const csvEmpty=csvRaw==='';
+        if(csvEvidenceState!=='available'){
+          comparisonStatus='需确认';
+          conservativeReason='TV_USAGE_TENDENCY_CSV_FIELD_UNAVAILABLE';
+        }else if(!settingEmpty && (!resolved.comparable || resolved.canonicalValue===null) || !csvEmpty && csvCanonical===null){
+          comparisonStatus='需确认';
+          conservativeReason='TV_USAGE_TENDENCY_UNKNOWN_ENCODING';
+        }else if(settingEmpty && csvEmpty){
+          comparisonStatus='一致';
+          conservativeReason='SETTING_OPTIONAL_TARGETING_EXPLICIT_EMPTY';
+        }else if(settingEmpty!==csvEmpty){
+          comparisonStatus='不一致';
+          conservativeReason='TV_USAGE_TENDENCY_ONE_SIDE_ONLY';
+        }else if(String(resolved.canonicalValue)===String(csvCanonical)){
+          comparisonStatus=resolved.rawValue===csvValue ? '一致' : '表記ゆれ一致';
+        }else{
+          comparisonStatus='不一致';
+        }
       }else if(field==='uid_suffix'){
         const settingEmpty=String(resolved.rawValue ?? '').trim()==='' && (resolved.canonicalValue==='' || resolved.evidenceState==='not_provided');
         const csvEmpty=String(csvValue ?? '').trim()==='' && csvCanonical==='';
@@ -5147,7 +5272,7 @@
         csvCanonical:{ value:csvCanonical, ruleId:field==='age' && csvAgeParsed ? csvAgeParsed.ruleId : field==='gender' ? 'TVER_C3_C4_3_GENDER_MAPPING' : resolved.ruleBasis, evidenceState:csvEvidenceState,
           ...(csvAgeParsed ? { minAge:csvAgeParsed.minAge, maxAge:csvAgeParsed.maxAge, upperOpen:csvAgeParsed.upperOpen } : {}) },
         settingEvidenceState:resolved.evidenceState, csvEvidenceState,
-        comparable:ageGuard ? ageGuard.comparable : mediaStationEvaluation
+        comparable:field==='tv_usage_tendency' && conservativeReason==='SETTING_OPTIONAL_TARGETING_EXPLICIT_EMPTY' ? false : field==='tv_usage_tendency' ? comparisonStatus!=='需确认' : ageGuard ? ageGuard.comparable : mediaStationEvaluation
            ? mediaStationEvaluation.status!=='需确认'
            : field==='local_broadcaster' && resolved.ruleBasis==='TVER_NO032_FIX3_LOCAL_BROADCASTER_NOT_REQUIRED_BY_STATION_NAME'
              ? comparisonStatus!=='需确认'
@@ -7456,6 +7581,10 @@
   function normalizeTverSurveyCsvValue(field, rawValue){
     const raw=String(rawValue ?? '').trim();
     if(raw==='') return {value:'',reason:null};
+    if(field==='tv_usage_tendency'){
+      const value=normalizeTverTvUsage(raw,'csv');
+      return {value,reason:value===null ? 'SURVEY_TV_USAGE_TENDENCY_UNKNOWN_ENCODING' : null};
+    }
     if(field==='uid_suffix'){
       const parsed=tverAsr0CCollection(raw);
       return {value:parsed.value,reason:parsed.value===null ? 'SURVEY_ASR_TOKEN_UNCONFIRMED' : parsed.duplicate ? 'SURVEY_DUPLICATE_MEMBERS' : null};
@@ -7726,14 +7855,15 @@
       const nameOrderAlternative=field==='adgroup_name' && setting.level==='Ad Group' && comparisonStatus==='不一致'
         && Array.isArray(setting.expectedNameAlternatives) && setting.expectedNameAlternatives.includes(rawValue);
       const finalStatus=nameOrderAlternative ? '表記ゆれ一致' : comparisonStatus;
+      const tvUsageBlankPair=field==='tv_usage_tendency' && String(contract.rawValue ?? '').trim()==='' && String(rawValue ?? '').trim()==='' && provided && evidence.length>0;
       return { ...base,ctvContract:setting.businessType==='survey-ctv',field,settingValue:contract.rawValue,csvValue:rawValue,
         ...(nameOrderAlternative ? {ruleBasis:'TVER_SURVEY_SP_GP_NAME_TOKEN_ORDER'} : {}),
         settingSource:contract.sourceEvidence[0] || null,csvSource:evidence[0] || null,
         settingCanonical:{value:contract.canonicalValue,evidenceState:comparisonSettingState,ruleId:contract.ruleBasis},
         csvCanonical:{value:canonical,evidenceState:provided ? 'available' : optionalFieldAbsent ? 'not_provided' : 'unavailable',ruleId:setting.businessType==='survey-ctv' ? 'TVER_SURVEY_CTV_CSV' : 'TVER_SURVEY_SP_CSV'},
         settingEvidenceState:comparisonSettingState,csvEvidenceState:provided ? 'available' : optionalFieldAbsent ? 'not_provided' : 'unavailable',
-        schemaKind:parsedCsv.schema.kind,currentStatusRequired:true,comparable,alwaysDisplay:true,comparisonStatus:finalStatus,
-        conservativeReason:reason,ruleBasis:contract.ruleBasis,
+        schemaKind:parsedCsv.schema.kind,currentStatusRequired:true,comparable,alwaysDisplay:true,deferred:tvUsageBlankPair,notApplicable:tvUsageBlankPair,comparisonStatus:finalStatus,
+        conservativeReason:tvUsageBlankPair ? 'SETTING_OPTIONAL_TARGETING_EXPLICIT_EMPTY' : reason,ruleBasis:contract.ruleBasis,
         sourceEvidence:{setting:contract.sourceEvidence,csv:evidence,derivedFrom:contract.sourceEvidence},
       };
     }).filter(Boolean);
@@ -7883,7 +8013,9 @@
         entry.comparable=false;entry.comparisonStatus='需确认';if(!entry.coverageOnly)entry.displayStatus='需确认';
       }
       if(entry.coverageOnly){
-        if(!entry.notApplicable && !['entity','identity','full_frequency_cap','video_position'].includes(entry.field)){
+        // 対象外でも、設定表に存在しない参考項目（creative_id 等）は原値と出所を保持する。
+        const displayOnlyReference=Boolean(entry.notApplicable) && Object.hasOwn(TVER_CSV_FIELD_DISPLAY_ONLY,entry.field);
+        if((!entry.notApplicable || displayOnlyReference) && !['entity','identity','full_frequency_cap','video_position'].includes(entry.field)){
           if(entry.conservativeReason==='SETTING_FIELD_SOURCE_OR_RULE_PENDING'){
             entry.conservativeReason='SETTING_SOURCE_NOT_PROVIDED:'+entry.field;
             entry.coverageCategory='INPUT_INSUFFICIENT';
@@ -7958,6 +8090,472 @@
     return rows.map(row=>row.map(csvEscape).join(',')).join('\r\n');
   }
 
+  function tverCsvCoverageBuildRowIndex(entities){
+    const index=new Map();
+    (entities || []).forEach(entity=>(entity.rawRows || []).forEach(row=>{
+      const rowNumber=Number(row && row.rowNumber);if(!Number.isFinite(rowNumber)) return;
+      if(!index.has(rowNumber)) index.set(rowNumber,[]);
+      index.get(rowNumber).push(entity);
+    }));
+    return index;
+  }
+
+  function tverCsvCoverageResolveIndexedEntity(index,rowNumber){
+    const matches=index && index.get(Number(rowNumber)) || [];
+    return {entity:matches.length===1 ? matches[0] : null,ambiguous:matches.length>1,matches};
+  }
+
+  function tverCsvCoverageHierarchy(csvTree,rowNumber,row,indexes){
+    const campaigns=tverCsvCoverageResolveIndexedEntity(indexes ? indexes.campaignRows : tverCsvCoverageBuildRowIndex(csvTree && csvTree.campaigns),rowNumber);
+    const adGroups=tverCsvCoverageResolveIndexedEntity(indexes ? indexes.adGroupRows : tverCsvCoverageBuildRowIndex(csvTree && csvTree.adGroups),rowNumber);
+    const ads=tverCsvCoverageResolveIndexedEntity(indexes ? indexes.adRows : tverCsvCoverageBuildRowIndex(csvTree && csvTree.ads),rowNumber);
+    const campaign=campaigns.entity || (adGroups.entity && (indexes ? indexes.campaignByKey.get(adGroups.entity.parentKey) : (csvTree.campaigns || []).find(item=>item.key===adGroups.entity.parentKey)))
+      || (ads.entity && (indexes ? indexes.campaignByKey.get(((indexes.adGroupByKey.get(ads.entity.parentKey) || {}).parentKey)) : (csvTree.campaigns || []).find(item=>item.key===((csvTree.adGroups || []).find(group=>group.key===ads.entity.parentKey) || {}).parentKey))) || null;
+    const adGroup=adGroups.entity || (ads.entity && (indexes ? indexes.adGroupByKey.get(ads.entity.parentKey) : (csvTree.adGroups || []).find(item=>item.key===ads.entity.parentKey))) || null;
+    const values=row && row.values || {};
+    const name=(entity,fallback)=>String(fallback || entity && entityTargetName(entity) || '');
+    return {
+      campaign:campaigns,
+      adGroup:adGroups,
+      ad:ads,
+      entities:{Campaign:campaign,'Ad Group':adGroup,Ad:ads.entity},
+      objectName:{cp:name(campaign,values.campaign_name),adgroup:name(adGroup,values.adgroup_name),ad:name(ads.entity,values.creative_name)},
+    };
+  }
+
+  function tverCsvCoverageFindMatch(matching,level,entity){
+    if(!entity) return {match:null,ambiguous:false};
+    const matches=(matching && matching.matches || []).filter(item=>item && item.level===level
+      && (item.csvKey===entity.key || item.comparisonScopeKey===entity.key || (item.candidateKeys || []).includes(entity.key)));
+    return {match:matches.length===1 ? matches[0] : null,ambiguous:matches.length>1};
+  }
+
+  // NO001-FIX1 P0-1：処理済み判定の同一性。
+  // 旧実装は「settingKey 一致」OR「csvEntityKey 一致」で引き、先頭一致を返していた。
+  // そのため (a) 設定表だけ正しく CSV 対象が別、(b) CSV 対象だけ正しく設定表が別、
+  // (c) null/undefined/空文字の相互一致、(d) 候補(candidateKeys)だけの対象、を処理済みと誤認した。
+  // ここでは level / logicalField / settingKey / 確認済み CSV オブジェクトを同時に要求する。
+  // candidateKeys は候補であり確定対応ではない。comparisonScopeKey は比較範囲であり
+  // 確定オブジェクトではない（範囲に属するセルのみ許容）。
+  const TVER_CSV_COVERAGE_RULE_BASED_DISPLAY=Object.freeze({
+    // 設定表に項目が存在しないシステム生成値。承認済みルール（NO001）で対象外とし、
+    // 原値はセル台帳と全件CSVの対象外行に残す。表示用の per-object 結果は要求しない。
+    creative_id:'SYSTEM_GENERATED_CREATIVE_ID_NOT_SETTING_FIELD',
+  });
+  // 名称フィールドは対応確定（matched）のキーとして消費され、行見出しとして画面に出る。
+  // 比較結果そのものではないため AUTO_COMPARED には数えないが、処理先は明確である。
+  const TVER_CSV_COVERAGE_IDENTITY_CONSUMED_FIELDS=Object.freeze({adgroup_name:true});
+  const TVER_CSV_COVERAGE_HANDLING=Object.freeze({
+    AUTO_COMPARED:'自動比較済み（一致／表記ゆれ一致）',
+    DIFFERENCE:'自動比較済み（差異）',
+    VISIBLE_REVIEW:'画面に要確認として出力済み',
+    ENTITY_MATCH:'ID対応のみ（比較項目外）',
+    IDENTITY_CONSUMED:'対応確定キーとして消費（比較結果なし）',
+    SCOPE_REVIEW:'範囲比較のみ（対象同一性は要確認）',
+    SCOPE_OUTSIDE:'未処理（当該セルは結果の範囲外）',
+    SCOPE_UNAUTHORIZED:'未処理（範囲の正当性が未確認）',
+    NOT_APPLICABLE_INVALID:'未処理（対象外の業務根拠が不正）',
+    NO_VISIBLE_CONFIRMATION:'未処理（判定も確認理由もない）',
+    APPROVED_DISPLAY_ONLY:'承認済みルールにより参考表示',
+    APPROVED_NOT_APPLICABLE:'承認済みルールにより対象外',
+    APPROVED_IGNORE:'承認済みルールにより処理対象外',
+    HIDDEN_ONLY:'未処理（非表示の補位記録のみ）',
+    RESULT_MISSING:'未処理（結果が生成されていない）',
+    IDENTITY_MISMATCH:'未処理（結果の処理先が別オブジェクト）',
+    IDENTITY_UNCONFIRMED:'未処理（CSVオブジェクトの同一性未確認）',
+    RESULT_CONFLICT:'未処理（同一対象・同一項目で結果が競合）',
+    RAW_VALUE_UNCOVERED:'未処理（CSV原値が結果に反映されていない）',
+    UNMAPPED:'未処理（確認済みルールなし）',
+    OBJECT_UNMATCHED:'未処理（CSV对象未対応）',
+  });
+
+  // P0-2：notApplicable を「対象外」として認める業務理由。ここに無い理由では成功にしない。
+  // allowValue=false は「CSV が空白のときだけ対象外」の意味（非空セルでは根拠にならない）。
+  const TVER_CSV_COVERAGE_NOT_APPLICABLE_RULES=Object.freeze({
+    SYSTEM_GENERATED_CREATIVE_ID_NOT_SETTING_FIELD:{fields:['creative_id'],allowValue:true},
+    TRACKING_IMPRESSION_BLANK_ALLOWED:{fields:['tracking_url_impression'],allowValue:false},
+    SETTING_OPTIONAL_TARGETING_EXPLICIT_EMPTY:{fields:['tv_usage_tendency','genre','genre_exclude','subgenre','subgenre_exclude','contents_group','affinity','gender','annual_income','demography','uid_suffix','store_segment','dmp_segment','bid_segment','bid_segment_exclude','pref','media','local_broadcaster'],allowValue:false},
+    GENRE_INCLUDE_NOT_APPLICABLE:{fields:['genre'],allowValue:true},
+    GENRE_INCLUDE_DIRECTIVE_EXCLUDES_EXCLUSION:{fields:['genre_exclude'],allowValue:true},
+    GENRE_EXCLUDE_DIRECTIVE_EXCLUDES_INCLUSION:{fields:['genre'],allowValue:true},
+    SETTING_SURVEY_EXPLICIT_OFF:{fields:['bls_start_datetime','bls_end_datetime','contact_bls_survey_id','non_contact_bls_survey_id','bls_store_segment'],allowValue:false},
+  });
+
+  function tverCsvCoverageKey(value){
+    if(value===null || value===undefined) return '';
+    if(typeof value!=='string' && typeof value!=='number') return '';
+    const text=String(value);
+    return text.trim()==='' ? '' : text;
+  }
+
+  // P0-1：行レベル比較(#row:N)と論理GP比較(#gp)は同一 CSV 実体の範囲ビュー。
+  // 範囲は比較フローの実データだけを根拠にする（match.rowLevelComparison / rowNumbers /
+  // logicalGpIdentity / gpRowNumbers、および #gp ビューの gpScopeRowNumbers）。
+  // 接頭辞だけでは認めない。
+  function tverCsvCoverageObjectScope(entity,entryKey,match){
+    const base=tverCsvCoverageKey(entity && entity.key),key=tverCsvCoverageKey(entryKey);
+    const missing={matched:false,kind:'',reason:'SCOPE_KEY_UNRECOGNIZED',objectKey:base,entryKey:key,rowNumber:null,scopeRows:[]};
+    if(!base || !key) return missing;
+    if(key===base) return {matched:true,kind:'OBJECT',reason:'OBJECT',objectKey:base,entryKey:key,rowNumber:null,scopeRows:[]};
+    const rowNumbers=(entity && entity.rawRows || []).map(row=>Number(row && row.rowNumber)).filter(Number.isFinite);
+    const matchRows=(match && Array.isArray(match.rowNumbers) ? match.rowNumbers : []).map(Number).filter(Number.isFinite);
+    const prefix=base+'#row:';
+    if(key.startsWith(prefix)){
+      const suffix=key.slice(prefix.length);
+      const rowNumber=/^\d+$/.test(suffix) ? Number(suffix) : NaN;
+      if(!Number.isInteger(rowNumber) || !rowNumbers.includes(rowNumber))
+        return {matched:false,kind:'ROW',reason:'ROW_NOT_IN_OBJECT',objectKey:base,entryKey:key,rowNumber:null,scopeRows:[]};
+      // 行対応が確定している比較では、確定行だけがそのオブジェクトの範囲。
+      if(match && match.rowLevelComparison && matchRows.length && !matchRows.includes(rowNumber))
+        return {matched:false,kind:'ROW',reason:'ROW_OUTSIDE_CONFIRMED_RANGE',objectKey:base,entryKey:key,rowNumber:null,scopeRows:[]};
+      return {matched:true,kind:'ROW',reason:'ROW_LEVEL_COMPARISON',objectKey:base,entryKey:key,rowNumber,scopeRows:[rowNumber]};
+    }
+    if(key===base+'#gp'){
+      // 論理GPは「識別が確認されている」ことが前提。接尾辞だけでは認めない。
+      const logical=Boolean(match && match.logicalGpIdentity) || Boolean(entity && entity.identityState==='logical-gp-scope');
+      if(!logical) return {matched:false,kind:'GP',reason:'GP_IDENTITY_UNCONFIRMED',objectKey:base,entryKey:key,rowNumber:null,scopeRows:[]};
+      const declared=(match && Array.isArray(match.gpRowNumbers) && match.gpRowNumbers.length ? match.gpRowNumbers
+        : entity && Array.isArray(entity.gpScopeRowNumbers) && entity.gpScopeRowNumbers.length ? entity.gpScopeRowNumbers
+        : rowNumbers).map(Number).filter(Number.isFinite);
+      const scopeRows=declared.filter(number=>rowNumbers.includes(number));
+      if(!scopeRows.length) return {matched:false,kind:'GP',reason:'GP_MEMBER_ROWS_UNCONFIRMED',objectKey:base,entryKey:key,rowNumber:null,scopeRows:[]};
+      return {matched:true,kind:'GP',reason:'LOGICAL_GP_SCOPE',objectKey:base,entryKey:key,rowNumber:null,scopeRows};
+    }
+    return missing;
+  }
+
+  // セルがその範囲に属するか。OBJECT は同一実体の全行、ROW は自範囲、GP は実メンバー行のみ。
+  function tverCsvCoverageScopeCoversCell(scope,cell){
+    if(!scope || !scope.matched) return false;
+    if(scope.kind==='OBJECT') return true;
+    const rowNumber=Number(cell && cell.rowNumber);
+    if(!Number.isInteger(rowNumber)) return false;
+    if(scope.kind==='ROW') return rowNumber===Number(scope.rowNumber);
+    if(scope.kind==='GP') return (scope.scopeRows || []).map(Number).includes(rowNumber);
+    return false;
+  }
+
+  function tverCsvCoverageMatchIdentity(match,entity){
+    const objectKey=tverCsvCoverageKey(entity && entity.key);
+    const settingKey=tverCsvCoverageKey(match && match.settingKey);
+    if(!settingKey || !objectKey) return {state:'IDENTITY_UNCONFIRMED',settingKey,objectKey,confirmedCsvKey:'',scopeKey:'',reasonCode:''};
+    const status=String(match && match.status || '');const reasonCode=String(match && match.reasonCode || '');
+    const confirmedCsvKey=status==='matched' ? tverCsvCoverageKey(match.csvKey) : '';
+    const scopeKey=confirmedCsvKey ? '' : tverCsvCoverageKey(match.comparisonScopeKey);
+    if(confirmedCsvKey) return {state:tverCsvCoverageObjectScope(entity,confirmedCsvKey,match).matched ? 'CONFIRMED' : 'IDENTITY_MISMATCH',settingKey,objectKey,confirmedCsvKey,scopeKey,reasonCode};
+    if(scopeKey) return {state:tverCsvCoverageObjectScope(entity,scopeKey,match).matched ? 'SCOPE' : 'IDENTITY_MISMATCH',settingKey,objectKey,confirmedCsvKey,scopeKey,reasonCode};
+    return {state:'IDENTITY_UNCONFIRMED',settingKey,objectKey,confirmedCsvKey,scopeKey,reasonCode};
+  }
+
+  // P0-3：判定名が同じでも「原値・設定値・出所・範囲」が違えば別結果として扱う。
+  function tverCsvCoverageOutcome(entry){
+    const refs=(entry && entry.sourceEvidence && Array.isArray(entry.sourceEvidence.csv) ? entry.sourceEvidence.csv : [])
+      .map(source=>[source && source.rowNumber,source && source.columnNumber,source && source.columnName,source && source.rawValue].join(':'))
+      .sort().join(',');
+    return [String(entry && entry.displayStatus || ''),String(entry && entry.comparisonStatus || ''),
+      entry && entry.comparable ? '1' : '0',entry && entry.notApplicable ? 'nA' : '',
+      entry && (entry.coverageOnly || entry.hidden) ? 'hidden' : '',
+      String(entry && (entry.conservativeReason || entry.ruleBasis) || ''),
+      String((entry && (entry.csvRawValue ?? entry.csvValue)) ?? ''),
+      String((entry && (entry.settingRawValue ?? entry.settingValue)) ?? ''),
+      String(entry && entry.csvEntityKey || ''),String(entry && entry.entityKey || ''),refs].join('|');
+  }
+
+  // P0-1/P0-2：単一 CSV オブジェクト・単一項目の結果を厳密に引く。
+  // find() の先頭優先は使わない。同一身元で複数の異なる結果があれば CONFLICT。
+  // セル単位で結果を解決する。範囲（OBJECT/ROW/GP）に属さない結果は当該セルの処理先にしない。
+  function tverCsvCoverageRunRecord(run,policy,match,entity,cell){
+    const objectKey=tverCsvCoverageKey(entity && entity.key);
+    const identity=tverCsvCoverageMatchIdentity(match,entity);
+    if(identity.state==='IDENTITY_MISMATCH') return {state:'IDENTITY_MISMATCH',records:[],identity};
+    if(identity.state==='IDENTITY_UNCONFIRMED') return {state:'IDENTITY_UNCONFIRMED',records:[],identity};
+    const records=[...(run && run.entries || []),...(run && run.coverageOnlyEntries || [])];
+    const selected=[];
+    let outsideScope=false,unauthorized=false;
+    for(const entry of records){
+      if(!entry) continue;
+      if(entry.level!==policy.level || entry.field!==policy.logicalField) continue;
+      if(tverCsvCoverageKey(entry.entityKey)!==identity.settingKey) continue;
+      const scope=tverCsvCoverageObjectScope(entity,entry.csvEntityKey,match);
+      if(!scope.matched){
+        if(scope.reason==='GP_IDENTITY_UNCONFIRMED') unauthorized=true;
+        continue;
+      }
+      // 範囲は「同一対象・同一項目」だけでなく、当該セルの行を含むことを要求する。
+      if(!tverCsvCoverageScopeCoversCell(scope,cell)){outsideScope=true;continue;}
+      selected.push(entry);
+    }
+    if(!selected.length){
+      if(outsideScope) return {state:'SCOPE_OUTSIDE',records:[],identity};
+      if(unauthorized) return {state:'SCOPE_UNAUTHORIZED',records:[],identity};
+      // 片側だけが一致する結果が残っている場合は「結果なし」ではなく同一性不一致として示す。
+      const nearMiss=records.find(entry=>entry && entry.level===policy.level && entry.field===policy.logicalField
+        && (tverCsvCoverageKey(entry.entityKey)===identity.settingKey || tverCsvCoverageObjectScope(entity,entry.csvEntityKey,match).matched));
+      return {state:nearMiss ? 'IDENTITY_MISMATCH' : 'MISSING',records:[],identity};
+    }
+    if(new Set(selected.map(tverCsvCoverageOutcome)).size>1) return {state:'CONFLICT',records:selected,identity};
+    return {state:'RESOLVED',records:selected,identity};
+  }
+
+  // P0-3：結果が「表示・出力する原値」とセル原値が完全一致するか。
+  // '|' 連結の断片一致や年齢の片側流用は行わない（別項目の証跡で代用させない）。
+  function tverCsvCoverageRecordShowsRaw(record,cell){
+    const value=String((cell && cell.rawValue) ?? '');
+    if(value==='') return false;
+    const raw=String((record && (record.csvRawValue ?? record.csvValue)) ?? '');
+    if(raw==='') return false;
+    if(raw===value) return true;
+    // 年齢だけは start_age/end_age を 1 つの比較結果に統合する。左右の位置で照合し、片側を他方に流用しない。
+    if(cell.field==='start_age' || cell.field==='end_age'){
+      const pair=raw.split('/').map(part=>part.trim());
+      return pair.length===2 && pair[cell.field==='start_age' ? 0 : 1]===value;
+    }
+    return false;
+  }
+
+  function tverCsvCoverageEvidenceRefs(record){
+    const list=[...(record && record.sourceEvidence && Array.isArray(record.sourceEvidence.csv) ? record.sourceEvidence.csv : [])];
+    if(record && record.sourceRefs && record.sourceRefs.csv) list.push(record.sourceRefs.csv);
+    return list.filter(Boolean);
+  }
+
+  // P0-1：セル現物（行・項目名・原値）が結果の根拠に含まれていること。
+  // 項目名は必須（start_age と end_age を取り違えない）。列番号は根拠にある場合だけ照合する。
+  function tverCsvCoverageCellRawProof(record,cell){
+    const field=String((cell && cell.field) ?? '');
+    const rawValue=String((cell && cell.rawValue) ?? '');
+    if(!field || rawValue.trim()==='') return null;
+    return tverCsvCoverageEvidenceRefs(record).find(source=>
+      Number(source.rowNumber)===Number(cell.rowNumber)
+      && String(source.rawValue ?? '')===rawValue
+      && String(source.columnName || '')===field
+      && (source.columnNumber===null || source.columnNumber===undefined || Number(source.columnNumber)===Number(cell.columnNumber))) || null;
+  }
+
+  // ID 列（campaign_id / adgroup_id / ad_id）は、CSV 実体の ID とセル原値の一致を処理先の証明とする。
+  function tverCsvCoverageIdentityKeyProof(entity,cell){
+    const id=String((entity && entity.id) ?? '').trim();
+    const raw=String((cell && cell.rawValue) ?? '').trim();
+    if(!id || !raw || id!==raw) return null;
+    return {rowNumber:Number(cell.rowNumber),columnNumber:Number(cell.columnNumber),columnName:String(cell.field),rawValue:String(cell.rawValue)};
+  }
+
+  // P0-1/P0-2：セル単位の処理状態。成功と認めるには「同じ対象・同じ項目・同じ行・同じ原値」の
+  // 証跡と、その区分固有の業務根拠を要求する。記録の存在や状態フラグだけでは成功にしない。
+  function tverCsvCoverageCellDisposition(policy,resolution,cell){
+    const label=code=>TVER_CSV_COVERAGE_HANDLING[code] || '';
+    const fail=(code,reason)=>({code,handling:label(code),reason,alert:reason,counted:false,resultStatus:'',proof:'NONE'});
+    if(!resolution) return fail('IDENTITY_UNCONFIRMED','CSV_OBJECT_IDENTITY_UNCONFIRMED');
+    if(resolution.state==='IDENTITY_UNCONFIRMED') return fail('IDENTITY_UNCONFIRMED','CSV_OBJECT_IDENTITY_UNCONFIRMED');
+    if(resolution.state==='IDENTITY_MISMATCH') return fail('IDENTITY_MISMATCH','CSV_RESULT_IDENTITY_MISMATCH');
+    if(resolution.state==='CONFLICT') return fail('RESULT_CONFLICT','CSV_RESULT_CONFLICT_MULTIPLE');
+    const identity=resolution.identity || {};
+    if(resolution.state==='SCOPE_OUTSIDE') return fail('SCOPE_OUTSIDE','CSV_RESULT_SCOPE_OUTSIDE');
+    if(resolution.state==='SCOPE_UNAUTHORIZED') return fail('SCOPE_UNAUTHORIZED','CSV_SCOPE_UNAUTHORIZED');
+    // ID 列：確定対応に加えて、CSV 実体の ID とセル原値の一致を要求する。
+    if(cell.identityField){
+      if(identity.state!=='CONFIRMED') return fail(identity.state==='SCOPE' ? 'IDENTITY_UNCONFIRMED' : 'IDENTITY_MISMATCH',identity.state==='SCOPE' ? 'CSV_OBJECT_IDENTITY_UNCONFIRMED' : 'CSV_RESULT_IDENTITY_MISMATCH');
+      const keyProof=tverCsvCoverageIdentityKeyProof(cell.entity,cell);
+      if(!keyProof) return fail('RAW_VALUE_UNCOVERED','CSV_ID_VALUE_NOT_MATCHED');
+      return {code:'ENTITY_MATCH',handling:label('ENTITY_MATCH'),reason:'',handlingReason:'ID列は対応確定キー（CSV実IDと一致）',alert:'',counted:true,resultStatus:'ENTITY_MATCH',proof:'IDENTITY_KEY'};
+    }
+    const record=resolution.state==='RESOLVED' ? resolution.records[0] : null;
+    if(!record) return fail('RESULT_MISSING',policy.status==='DISPLAY_ONLY' ? 'DISPLAY_OUTPUT_MISSING' : 'MAPPED_RESULT_MISSING');
+    const hidden=Boolean(record.coverageOnly || record.hidden);
+    const displayStatus=String(record.displayStatus || '');
+    const comparisonStatus=String(record.comparisonStatus || '');
+    const reason=String(record.conservativeReason || '');
+    const proof=tverCsvCoverageCellRawProof(record,cell);
+    const done=(code,status,extra)=>Object.assign({code,handling:label(code),reason,handlingReason:'',alert:'',counted:true,resultStatus:status,proof:proof ? 'ROW_COLUMN_VALUE' : 'NONE'},extra||{});
+    // 参考表示（auction_type / creative_id / Impression）：証跡と表示原値の一致を要求する。
+    if(policy.status==='DISPLAY_ONLY'){
+      if(!proof) return fail('RAW_VALUE_UNCOVERED','CSV_RAW_VALUE_NOT_IN_RESULT');
+      if(!tverCsvCoverageRecordShowsRaw(record,cell)) return fail('RAW_VALUE_UNCOVERED','CSV_RAW_VALUE_NOT_IN_RESULT');
+      return done('APPROVED_DISPLAY_ONLY',displayStatus || comparisonStatus || 'DISPLAY_ONLY',{handlingReason:policy.reason || reason});
+    }
+    // 対象外：承認済みの業務理由 + 原値証跡。理由が表に無ければ未処理として提示する。
+    if(record.notApplicable){
+      const rule=TVER_CSV_COVERAGE_NOT_APPLICABLE_RULES[reason];
+      if(!rule || !rule.fields.includes(String(cell.field))) return fail('NOT_APPLICABLE_INVALID','CSV_NOT_APPLICABLE_REASON_INVALID');
+      if(!rule.allowValue && String((cell && cell.rawValue) ?? '').trim()!=='') return fail('NOT_APPLICABLE_INVALID','CSV_NOT_APPLICABLE_REASON_INVALID');
+      if(!proof) return fail('RAW_VALUE_UNCOVERED','CSV_RAW_VALUE_NOT_IN_RESULT');
+      return done('APPROVED_NOT_APPLICABLE','対象外',{handlingReason:reason});
+    }
+    if(hidden){
+      // 名称は対応確定のキーとして消費される（比較結果ではない）。証跡がある場合だけ認める。
+      if(TVER_CSV_COVERAGE_IDENTITY_CONSUMED_FIELDS[cell.field] && identity.state==='CONFIRMED' && record.identityPending!==true && proof
+        && /UNIQUE_INDEPENDENT_GROUP_IDENTITY|UNIQUE_HARD_CANDIDATE|MANUAL_CONFIRMED_CURRENT_INPUT/.test(String(identity.reasonCode||''))){
+        return done('IDENTITY_CONSUMED','ID対応',{handlingReason:'名称は対応確定のキーとして使用し、行見出しに表示'});
+      }
+      // 非表示の補位記録しかない場合は、記録が持つ理由（設定表未提供など）も併記して提示する。
+      return {code:'HIDDEN_ONLY',handling:label('HIDDEN_ONLY'),reason:reason ? 'CSV_HIDDEN_ONLY_RESULT: '+reason : 'CSV_HIDDEN_ONLY_RESULT',alert:'CSV_HIDDEN_ONLY_RESULT',counted:false,resultStatus:'',proof:'NONE'};
+    }
+    if(!proof) return fail('RAW_VALUE_UNCOVERED','CSV_RAW_VALUE_NOT_IN_RESULT');
+    if(!tverCsvCoverageRecordShowsRaw(record,cell)) return fail('RAW_VALUE_UNCOVERED','CSV_RAW_VALUE_NOT_IN_RESULT');
+    if(displayStatus==='不一致') return done('DIFFERENCE','不一致');
+    if(displayStatus==='一致' || displayStatus==='表記ゆれ一致'){
+      // 範囲比較のみで対象の同一性が未確定なら、自動比較の完了としては数えない。
+      if(identity.state==='SCOPE' || record.identityPending===true) return done('SCOPE_REVIEW',displayStatus,{handlingReason:'範囲比較のみ。対象の同一性は未確定'});
+      return done('AUTO_COMPARED',displayStatus);
+    }
+    if(displayStatus==='需确认' || displayStatus==='未匹配') return done('VISIBLE_REVIEW',displayStatus);
+    if(record.deferred && reason) return done('VISIBLE_REVIEW','未比較');
+    if(reason && (comparisonStatus || record.ruleBasis)) return done('VISIBLE_REVIEW',comparisonStatus || '未比較');
+    return fail('NO_VISIBLE_CONFIRMATION','CSV_NO_VISIBLE_CONFIRMATION');
+  }
+
+  function buildTverCsvFieldCoverage(parsedCsv,csvTree,matching,run){
+    const parsed=parsedCsv || {},headers=Array.isArray(parsed.rawHeaders) ? parsed.rawHeaders : Array.isArray(parsed.headers) ? parsed.headers : [];
+    const canonical=Array.isArray(parsed.canonicalHeaders) ? parsed.canonicalHeaders : headers.map(normalizeTverCsvHeader);
+    const rows=Array.isArray(parsed.rows) ? parsed.rows : [];
+    const counts=new Map();
+    canonical.forEach(field=>counts.set(field,(counts.get(field) || 0)+1));
+    const fields=[],cells=[],alerts=[],schemaChanges=[],references=[],alertKeys=new Set();
+    let nonEmptyCellCount=0;
+    const addAlert=alert=>{
+      const key=[alert.field,alert.columnNumber,alert.rowNumber,alert.objectName && alert.objectName.adgroup,alert.reason,String(alert.rawValue ?? '')].join('|');
+      if(alertKeys.has(key)) return;
+      alertKeys.add(key);alerts.push({...alert,__key:key});
+    };
+    const rowByNumber=new Map(rows.map(row=>[Number(row.rowNumber),row]));
+    const hierarchyIndexes={campaignRows:tverCsvCoverageBuildRowIndex(csvTree && csvTree.campaigns),adGroupRows:tverCsvCoverageBuildRowIndex(csvTree && csvTree.adGroups),adRows:tverCsvCoverageBuildRowIndex(csvTree && csvTree.ads),
+      campaignByKey:new Map((csvTree && csvTree.campaigns || []).map(entity=>[entity.key,entity])),adGroupByKey:new Map((csvTree && csvTree.adGroups || []).map(entity=>[entity.key,entity]))};
+    const hierarchyCache=new Map();
+    const hierarchyFor=(rowNumber,row)=>{const key=Number(rowNumber);if(!hierarchyCache.has(key)) hierarchyCache.set(key,tverCsvCoverageHierarchy(csvTree,key,row,hierarchyIndexes));return hierarchyCache.get(key);};
+    const matchCache=new Map();
+    const matchFor=(level,entity)=>{const key=String(level)+'|'+String(entity && entity.key || '');if(!matchCache.has(key)) matchCache.set(key,tverCsvCoverageFindMatch(matching,level,entity));return matchCache.get(key);};
+    const recordCache=new Map();
+    const recordFor=(policy,match,entity,cell)=>{const key=[policy.level,policy.logicalField,match && match.settingKey,entity && entity.key,Number(cell && cell.rowNumber)].join('|');if(!recordCache.has(key)) recordCache.set(key,tverCsvCoverageRunRecord(run,policy,match,entity,cell));return recordCache.get(key);};
+    const columnCount=Math.max(headers.length,...rows.map(row=>(row.columns || []).length),0);
+    for(let columnIndex=0;columnIndex<columnCount;columnIndex+=1){
+      const rawHeader=columnIndex<headers.length ? String(headers[columnIndex] ?? '') : '';
+      const field=columnIndex<canonical.length && canonical[columnIndex] ? canonical[columnIndex] : '__unnamed_column_'+(columnIndex+1);
+      const policy=tverCsvFieldCoveragePolicy(field);
+      const duplicate=(counts.get(field) || 0)>1;
+      const columnCells=[];
+      const rawValues=[],rawValueSet=new Set();
+      let nonEmptyCount=0;
+      rows.forEach(row=>{
+        const column=(row.columns || [])[columnIndex];
+        const rawValue=column ? String(column.rawValue ?? '') : '';
+        if(rawValue.trim()==='') return;
+        nonEmptyCount+=1;nonEmptyCellCount+=1;
+        if(!rawValueSet.has(rawValue)){rawValueSet.add(rawValue);rawValues.push(rawValue);}
+        const hierarchy=hierarchyFor(Number(row.rowNumber),row);
+        const owner=hierarchy.entities[policy.level] || null;
+        const ownerInfo=policy.level==='Campaign' ? hierarchy.campaign : policy.level==='Ad Group' ? hierarchy.adGroup : policy.level==='Ad' ? hierarchy.ad : null;
+        const matchInfo=matchFor(policy.level,owner);
+        const match=matchInfo.match;
+        const rowMatchIssues=['Campaign','Ad Group','Ad'].filter(level=>hierarchy.entities[level]
+          && matchFor(level,hierarchy.entities[level]).match?.status!=='matched');
+        const sourceRef=column && column.sourceRef || row.sourceRefsByColumn && row.sourceRefsByColumn[columnIndex] || null;
+        const base={field,rawHeader,columnNumber:columnIndex+1,rowNumber:Number(row.rowNumber),rawValue,level:policy.level,logicalField:policy.logicalField,
+          objectName:hierarchy.objectName,sourceRef,settingName:'',resultStatus:'',runtimeIssue:'',status:policy.status,reason:policy.reason || '',
+          disposition:'',handling:'',coverageCounted:false,evidenceProof:'NONE'};
+        if(duplicate){
+          base.status='UNMAPPED';base.runtimeIssue='CSV_HEADER_DUPLICATE';base.reason='CSV表頭重複，欄位資料無法唯一定位';base.disposition='UNMAPPED';base.handling=TVER_CSV_COVERAGE_HANDLING.UNMAPPED;
+        }else if(rowMatchIssues.length){
+          base.status=policy.status==='UNMAPPED' ? 'UNMAPPED' : policy.status;
+          base.runtimeIssue='CSV_OBJECT_UNMATCHED';base.reason='CSV对象未完全匹配：'+rowMatchIssues.join(' / ');base.disposition='OBJECT_UNMATCHED';base.handling=TVER_CSV_COVERAGE_HANDLING.OBJECT_UNMATCHED;
+        }else if(policy.status==='UNMAPPED'){
+          base.runtimeIssue='UNMAPPED_FIELD_VALUE';base.reason='尚无已确认的业务比较或展示规则';base.disposition='UNMAPPED';base.handling=TVER_CSV_COVERAGE_HANDLING.UNMAPPED;
+        }else if(policy.status==='IGNORE_APPROVED'){
+          base.reason=policy.reason;base.disposition='APPROVED_IGNORE';base.handling=TVER_CSV_COVERAGE_HANDLING.APPROVED_IGNORE;base.coverageCounted=true;
+        }else if(policy.level!=='CSV' && (!owner || ownerInfo && ownerInfo.ambiguous || !match)){
+          base.status='UNMAPPED';base.runtimeIssue=matchInfo.ambiguous || ownerInfo && ownerInfo.ambiguous ? 'CSV_OBJECT_AMBIGUOUS' : 'CSV_OBJECT_UNMATCHED';
+          base.reason=base.runtimeIssue==='CSV_OBJECT_AMBIGUOUS' ? 'CSV对象对应关系不唯一' : 'CSV对象未匹配，无法确认设定表处理状态';
+          base.disposition=base.runtimeIssue;base.handling=TVER_CSV_COVERAGE_HANDLING.OBJECT_UNMATCHED;
+        }else{
+          // NO001-FIX1/FIX2：同一性・非表示補位・原値証跡・範囲をセル単位で判定する。
+          const call={field,rowNumber:Number(row.rowNumber),columnNumber:columnIndex+1,rawValue,
+            identityField:['campaign_id','adgroup_id','ad_id'].includes(field),entity:owner};
+          const resolution=recordFor(policy,match,owner,call);
+          const disposition=tverCsvCoverageCellDisposition(policy,resolution,call);
+          const record=resolution && resolution.state==='RESOLVED' ? resolution.records[0] : null;
+          base.disposition=disposition.code;base.handling=disposition.handling;
+          base.coverageCounted=Boolean(disposition.counted);
+          base.evidenceProof=disposition.proof || 'NONE';
+          if(disposition.resultStatus) base.resultStatus=disposition.resultStatus;
+          if(record) base.settingName=String(record.targetName || '');
+          if(disposition.alert){base.runtimeIssue=disposition.alert;base.reason=disposition.reason;}
+          else if(disposition.handlingReason) base.reason=disposition.handlingReason;
+          else base.reason=policy.reason || disposition.reason || '';
+          // 参考・対象外として扱うセルは、原値を画面上で確認できる参照一覧にも残す。
+          if(['APPROVED_DISPLAY_ONLY','APPROVED_NOT_APPLICABLE','IDENTITY_CONSUMED','SCOPE_REVIEW'].includes(base.disposition)){
+            references.push({level:policy.level,field,fieldLabel:tverCsvCoverageFieldLabel(field),columnNumber:columnIndex+1,
+              rowNumber:Number(row.rowNumber),objectName:hierarchy.objectName,rawValue,
+              disposition:base.disposition,handling:base.handling,resultStatus:base.resultStatus,proof:base.evidenceProof});
+          }
+        }
+        base.outputGenerated=['AUTO_COMPARED','DIFFERENCE','VISIBLE_REVIEW','ENTITY_MATCH','APPROVED_DISPLAY_ONLY','APPROVED_NOT_APPLICABLE','APPROVED_IGNORE'].includes(String(base.disposition||''));
+        columnCells.push(base);cells.push(base);
+        if(base.runtimeIssue){
+          addAlert({...base,issueKind:base.runtimeIssue,fieldLabel:tverCsvCoverageFieldLabel(field)});
+        }
+      });
+      const columnIssues=(parsed.parseIssues || []).filter(issue=>issue && issue.code==='CSV_CANONICAL_HEADER_DUPLICATE'
+        && (issue.columns || []).some(group=>(group.columns || []).some(item=>item.columnNumber===columnIndex+1)));
+      if(columnIssues.length && !nonEmptyCount){
+        addAlert({field,fieldLabel:tverCsvCoverageFieldLabel(field),level:policy.level,columnNumber:columnIndex+1,rowNumber:1,rawValue:rawHeader,
+          objectName:{cp:'',adgroup:'',ad:''},status:'UNMAPPED',runtimeIssue:'CSV_HEADER_DUPLICATE',issueKind:'CSV_HEADER_DUPLICATE',reason:'CSV表頭重複，欄位資料無法唯一定位'});
+      }
+      const fieldInfo={field,rawHeader,columnNumber:columnIndex+1,level:policy.level,logicalField:policy.logicalField,status:duplicate ? 'UNMAPPED' : policy.status,
+        settingLabel:tverCsvCoverageFieldLabel(field),sourceRead:'parseCsvText() -> buildRegisterTree() -> '+field,
+        transformLogic:field==='tv_usage_tendency' ? 'CSV 1/2/3 ⇔ 設定表 ローテレ層/ローテレ・ハイテレ層/ハイテレ・その他（完全一致）'
+          : field==='start_age' || field==='end_age' ? 'start_age と end_age を年齢 logicalField に統合'
+          : policy.status==='DISPLAY_ONLY' ? policy.reason
+          : policy.status==='UNMAPPED' ? '確認済みルールなし。原値を保持して未処理として提示'
+          : '既存フィールド別比較。CSVセルの原値と出典を保持',
+        frontendOutput:policy.status==='DISPLAY_ONLY' ? '参考表示 / 結果範囲 summary' : policy.status==='UNMAPPED' ? 'CSV 未処理項目（展開表示）' : 'renderTverRun() / '+policy.level,
+        downloadOutput:'buildTverResultCsv()。業務結果とCSV_FIELD_COVERAGE_GUARDを別行で出力',
+        nonEmptyCount,blankCount:rows.length-nonEmptyCount,rawValues,cells:columnCells,
+        runtimeIssueCount:columnCells.filter(cell=>cell.runtimeIssue).length};
+      fields.push(fieldInfo);
+      if(!Object.hasOwn(TVER_CSV_FIELD_LEVELS,field) && nonEmptyCount===0){
+        schemaChanges.push({field,rawHeader,columnNumber:columnIndex+1,nonEmptyCount:0,blankCount:rows.length,reason:'NEW_HEADER_EMPTY'});
+      }
+    }
+    for(const issue of parsed.parseIssues || []){
+      if(!issue) continue;
+      if(issue.code==='CSV_CANONICAL_HEADER_DUPLICATE'){
+        (issue.columns || []).forEach(group=>(group.columns || []).forEach(column=>{
+          if(alerts.some(item=>item.issueKind==='CSV_HEADER_DUPLICATE' && item.columnNumber===column.columnNumber)) return;
+          addAlert({field:group.canonicalHeader || column.rawHeader || '__duplicate_header__',fieldLabel:group.canonicalHeader || column.rawHeader || '__duplicate_header__',
+            level:TVER_CSV_FIELD_LEVELS[group.canonicalHeader] || 'CSV',columnNumber:column.columnNumber,rowNumber:1,rawValue:column.rawHeader,
+            objectName:{cp:'',adgroup:'',ad:''},status:'UNMAPPED',runtimeIssue:'CSV_HEADER_DUPLICATE',issueKind:'CSV_HEADER_DUPLICATE',reason:'CSV表頭重複，欄位資料無法唯一定位'});
+        }));
+      }else if(issue.code==='CSV_COLUMN_COUNT_MISMATCH'){
+        const row=rowByNumber.get(Number(issue.rowNumber));
+        const extras=row && (row.columns || []).slice(Number(issue.expected) || headers.length).filter(column=>String(column.rawValue ?? '').trim()!=='') || [];
+        if(extras.length){
+          extras.forEach(column=>addAlert({field:column.rawHeader || '__unnamed_column__',fieldLabel:column.rawHeader || '未命名列',level:'CSV',columnNumber:column.columnNumber,
+            rowNumber:Number(issue.rowNumber),rawValue:String(column.rawValue ?? ''),objectName:hierarchyFor(Number(issue.rowNumber),row).objectName,
+            status:'UNMAPPED',runtimeIssue:'CSV_COLUMN_COUNT_MISMATCH',issueKind:issue.code,reason:'CSV行列数异常：期待 '+issue.expected+' 列，实际 '+issue.actual+' 列'}));
+        }else addAlert({field:'(CSV行结构)',fieldLabel:'CSV行结构',level:'CSV',columnNumber:null,rowNumber:Number(issue.rowNumber),rawValue:'',objectName:hierarchyFor(Number(issue.rowNumber),row).objectName,
+          status:'UNMAPPED',runtimeIssue:'CSV_COLUMN_COUNT_MISMATCH',issueKind:issue.code,reason:'CSV行列数异常：期待 '+issue.expected+' 列，实际 '+issue.actual+' 列'});
+      }else if(issue.code==='CSV_SCHEMA_UNRECOGNIZED'){
+        (issue.missingHeaders || []).forEach(field=>addAlert({field,fieldLabel:tverCsvCoverageFieldLabel(field),level:TVER_CSV_FIELD_LEVELS[field] || 'CSV',columnNumber:null,rowNumber:1,rawValue:'',
+          objectName:{cp:'',adgroup:'',ad:''},status:'UNMAPPED',runtimeIssue:'CSV_REQUIRED_HEADER_MISSING',issueKind:issue.code,reason:'CSV缺少必要表頭'}));
+      }else if(issue.code!=='CSV_CANONICAL_HEADER_DUPLICATE'){
+        addAlert({field:'(CSV解析)',fieldLabel:'CSV解析',level:'CSV',columnNumber:null,rowNumber:issue.rowNumber || issue.lineNumber || null,rawValue:'',
+          objectName:{cp:'',adgroup:'',ad:''},status:'UNMAPPED',runtimeIssue:issue.code,issueKind:issue.code,reason:'CSV解析异常：'+issue.code});
+      }
+    }
+    const cleanAlerts=alerts.map(({__key,...alert})=>alert);
+    const alertFields=new Set(cleanAlerts.map(alert=>String(alert.field || '(CSV解析)')));
+    return {
+      fields,cells,alerts:cleanAlerts,schemaChanges,parseIssues:Array.isArray(parsed.parseIssues) ? parsed.parseIssues : [],
+      fieldCount:headers.length,nonEmptyCellCount,nonEmptyFieldCount:fields.filter(field=>field.nonEmptyCount>0).length,
+      emptyFieldCount:fields.filter(field=>field.nonEmptyCount===0).length,unprocessedFieldCount:alertFields.size,
+      ignoreApprovedFields:Object.keys(TVER_CSV_FIELD_IGNORE_APPROVED),completed:cleanAlerts.length===0,
+      dispositionCounts:Object.fromEntries([...new Set(cells.map(cell=>String(cell.disposition||'UNCLASSIFIED')))].map(code=>[code,cells.filter(cell=>String(cell.disposition||'UNCLASSIFIED')===code).length])),
+      handledCellCount:cells.filter(cell=>cell.coverageCounted).length,
+      unhandledCellCount:cells.filter(cell=>!cell.coverageCounted).length,
+      handlingLabels:TVER_CSV_COVERAGE_HANDLING,
+      references,
+    };
+  }
+
   function buildTverManualMappingHtml(run){
     const context=run && run.inputContext;if(!context) return '';
     const allSetting=[...context.settingModel.campaigns,...context.settingModel.adGroups,...context.settingModel.ads];
@@ -8005,7 +8603,10 @@
       const reason=['不一致','需确认','未匹配'].includes(entry.displayStatus) ? getTverDisplayReason(entry)
         : tverDisplayReasonCodeMessage(reasonCode) || reasonCode;
       const raw={setting:entry.settingRawValue ?? '',csv:entry.csvRawValue ?? ''};
-      const values=[run && run.schemaKind || '',run && run.businessRole || '',run && run.coverage ? run.coverage.completed ? '完了' : '未完了' : '未確認',
+      // 未処理の CSV セルが残る間は、業務区分が完了でも全体は未完了として出力する。
+      const coverageOpen=Boolean(run && run.csvFieldCoverage && Array.isArray(run.csvFieldCoverage.alerts) && run.csvFieldCoverage.alerts.length);
+      const completion=run && run.coverage ? (run.coverage.completed && !coverageOpen ? '完了' : '未完了') : '未確認';
+      const values=[run && run.schemaKind || '',run && run.businessRole || '',completion,
         entry.level || '',entry.targetName || '',entry.entityKey || '',entry.csvEntityKey || '',entry.field || '',buildTverHorizontalFieldLabel(entry.level,entry.field),
         status,entry.displayStatus || '',entry.comparisonStatus || '',scope.category || entry.coverageCategory || 'UNCLASSIFIED',scope.reason || '',
         raw.setting,raw.csv,JSON.stringify(raw),reason,reasonCode,entry.ruleBasis || '',
@@ -8022,6 +8623,54 @@
       });
       cells.push(csvEscape(protectedColumns.join(' | ')));rows.push(cells.join(','));
     });
+    const ledger=run && run.csvFieldCoverage || null;
+    const appendCoverageRow=(record,kind)=>{
+      const values=new Array(headers.length-1).fill('');
+      const put=(name,value)=>{const index=headers.indexOf(name);if(index>=0 && index<values.length)values[index]=String(value ?? '');};
+      const field=String(record.field || record.name || '');
+      const object=record.objectName || {};
+      const target=[object.cp,object.adgroup,object.ad].filter(Boolean).join(' / ');
+      const raw=String(record.rawValue ?? '');
+      const source=record.sourceRef ? [record.sourceRef] : record.sourceRefs || [];
+      put('Schema',kind==='SCHEMA_CHANGE' ? 'CSV_FIELD_SCHEMA_CHANGE' : 'CSV_FIELD_COVERAGE_GUARD');
+      put('業務上の意味',kind==='SCHEMA_CHANGE' ? 'CSVヘッダー構造変更（業務不一致ではありません）' : 'CSV未処理項目（業務不一致数には含みません）');
+      put('比較完成',kind==='SCHEMA_CHANGE' ? '構造変更' : '未完了');
+      put('レベル',record.level || 'CSV');
+      put('対象',target || 'CSV');
+      put('項目',field);
+      put('項目名',record.fieldLabel || record.settingLabel || field);
+      put('判定',kind==='SCHEMA_CHANGE' ? '構造変更' : '未処理');
+      put('比較範囲区分',kind==='SCHEMA_CHANGE' ? 'CSV_FIELD_SCHEMA_CHANGE' : 'CSV_FIELD_COVERAGE_GUARD');
+      put('比較範囲理由',record.reason || record.runtimeIssue || 'NEW_HEADER_EMPTY');
+      put('CSV原値',raw);
+      put('原値JSON',JSON.stringify({setting:'',csv:raw}));
+      put('差異・確認理由',record.reason || record.runtimeIssue || 'NEW_HEADER_EMPTY');
+      put('reasonCode',record.runtimeIssue || record.issueKind || record.reason || 'NEW_HEADER_EMPTY');
+      put('ルール根拠',kind==='SCHEMA_CHANGE' ? 'CSV_FIELD_SCHEMA_CHANGE' : 'CSV_FIELD_COVERAGE_GUARD');
+      put('CSVソースJSON',JSON.stringify(source));
+      put('派生元ソースJSON','[]');
+      put('設定表根拠状態','not_provided');
+      put('CSV根拠状態',kind==='SCHEMA_CHANGE' ? 'available' : 'available');
+      put('validationIssuesJSON','[]');
+      put('比較可能',false);
+      put('coverageOnly',true);
+      put('deferred',false);
+      put('hidden',false);
+      put('identityPending',false);
+      put('注意事項','覆盖/结构记录；不参与一致、不一致、要确认和未匹配业务统计。');
+      const protectedColumns=[];
+      const cells=values.map((value,column)=>{
+        const text=String(value ?? ''),protect=/^[\s]*[=+@-]|^[\t\r\n]/.test(text);
+        if(protect) protectedColumns.push(headers[column]);
+        return csvEscape(protect ? "'"+text : text);
+      });
+      cells.push(csvEscape(protectedColumns.join(' | ')));
+      rows.push(cells.join(','));
+    };
+    if(ledger){
+      (ledger.alerts || []).forEach(alert=>appendCoverageRow(alert,'ALERT'));
+      (ledger.schemaChanges || []).forEach(change=>appendCoverageRow(change,'SCHEMA_CHANGE'));
+    }
     return '\uFEFF'+rows.join('\r\n')+'\r\n';
   }
 
@@ -8033,12 +8682,12 @@
     if(!run.coverage) return '';
     // 20261123_NO003：長文の注意書きは独立行をやめ、CSV 導線の隣の小型ヒント（i）へ移す。
     // 判定条件は従来どおり run.coverage.completed のみ。未完了が無ければ警告自体を出さない。
-    const incomplete=!run.coverage.completed;
+    const incomplete=!run.coverage.completed || Boolean(run.csvFieldCoverage && run.csvFieldCoverage.alerts && run.csvFieldCoverage.alerts.length);
     const hint=incomplete
       ? '<span class="tver-hint" data-incomplete-hint>'
         +'<button type="button" class="tver-hint-trigger" data-tooltip-toggle aria-expanded="false" aria-controls="tver-incomplete-tip" aria-describedby="tver-incomplete-tip">'
         +'<span data-lang="zh">检查说明</span><span data-lang="ja">照合の説明</span><span class="tver-hint-icon" aria-hidden="true">i</span></button>'
-        +'<span class="tver-hint-body" id="tver-incomplete-tip" role="tooltip"><span data-lang="zh">自动比对已完成。需人工确认的字段可在检查范围中查看，完整结果可导出 CSV。</span><span data-lang="ja">自動照合が完了しました。確認が必要な項目は照合範囲から確認できます。詳細は結果CSVで出力できます。</span></span>'
+        +'<span class="tver-hint-body" id="tver-incomplete-tip" role="tooltip"><span data-lang="zh">仍有需确认字段或 CSV 未处理项。请展开检查范围和未处理项目；处理完成前不能视为全面校正。</span><span data-lang="ja">要確認項目またはCSV未処理項目があります。照合範囲と未処理項目を確認してください。対応完了まで全面校正は未完了です。</span></span>'
         +'</span>'
       : '';
     const scopeMessage=run.csvObjectCounts && Object.values(run.csvObjectCounts).some(value=>value===null) ? '<p>CSVの実体数未確定の項目があります。対応未確認の範囲は手動で確認してください。</p>' : '';
@@ -8795,7 +9444,7 @@
         // 表示専用（auction_type）／不要（url・tracking）は対象外。契約が消えても生成漏れを検出できる。
         const ADG_NOT_REQUIRED=new Set(['auction_type']);
         const AD_NOT_REQUIRED=new Set(['auction_type','tracking_url_start','tracking_url_first_quartile','tracking_url_midpoint','tracking_url_third_quartile','tracking_url_complete','tracking_url_impression']);
-        const ADG_REQUIRED=['adgroup_name','device','price','tver_video_duration','adgroup_status','bid_segment','bid_segment_exclude','uid_suffix','gender','age','pref','annual_income','demography','dmp_segment','dmp_segment_expansion_threshold','affinity','media','local_broadcaster','genre','genre_exclude','subgenre','subgenre_exclude','contents_group'];
+        const ADG_REQUIRED=['adgroup_name','device','price','tver_video_duration','adgroup_status','bid_segment','bid_segment_exclude','uid_suffix','gender','age','pref','annual_income','demography','tv_usage_tendency','dmp_segment','dmp_segment_expansion_threshold','affinity','media','local_broadcaster','genre','genre_exclude','subgenre','subgenre_exclude','contents_group'];
         const AD_REQUIRED=['creative_name','creative_id','status','start_time','end_time'];
         const covered=(entity,field)=>inputs.some(input=>input.entityKey===entity.key && input.field===field);
         // NO005-FINAL: CP 層の必須フィールド被覆。BLS CP は 9 項目を必ず比較する。
@@ -8917,6 +9566,7 @@
     // 20261122_NO001：CSV の追加列（既知の新規列／未知列）を結果へ引き継ぐ。判定には使わない。
     run.unknownCsvColumns=Array.isArray(parsedCsv.unknownColumns) ? parsedCsv.unknownColumns : [];
     run.optionalCsvColumns=Array.isArray(parsedCsv.optionalColumns) ? parsedCsv.optionalColumns : [];
+    run.csvFieldCoverage=buildTverCsvFieldCoverage(parsedCsv,csvTree,matching,run);
     run.displayTree=buildTverDisplayTree({ settingModel, csvTree, matching, entries:run.entries });
     return run;
   }
@@ -9081,19 +9731,19 @@
   // 不改变业务对象、树结构、entryIndexes或任何比较结果。
   const TVER_HORIZONTAL_FIELD_ORDER={
     Campaign:['campaign_name', 'start_datetime', 'end_datetime', 'budget', 'daily_budget', 'budget_type', 'hourly_bid_weight', 'campaign_status', 'consumption_type', 'cv_point', 'report_target_flag'],
-    'Ad Group':['other_settings_adg', 'adgroup_name', 'bid_segment', 'bid_segment_exclude', 'affinity', 'device', 'price', 'auction_type', 'adgroup_start_datetime', 'adgroup_end_datetime', 'adgroup_status', 'media', 'local_broadcaster', 'gender', 'age', 'annual_income', 'demography', 'tver_video_duration', 'dmp_segment', 'dmp_segment_exclude', 'dmp_segment_expansion_threshold', 'pref', 'genre', 'genre_exclude', 'subgenre', 'subgenre_exclude', 'contents_group', 'store_segment', 'bls_store_segment', 'uid_suffix'],
+    'Ad Group':['other_settings_adg', 'adgroup_name', 'bid_segment', 'bid_segment_exclude', 'affinity', 'device', 'price', 'auction_type', 'adgroup_start_datetime', 'adgroup_end_datetime', 'adgroup_status', 'media', 'local_broadcaster', 'gender', 'age', 'annual_income', 'demography', 'tv_usage_tendency', 'tver_video_duration', 'dmp_segment', 'dmp_segment_exclude', 'dmp_segment_expansion_threshold', 'pref', 'genre', 'genre_exclude', 'subgenre', 'subgenre_exclude', 'contents_group', 'store_segment', 'bls_store_segment', 'uid_suffix'],
     // C3-C5-CR-REOPEN-3 FIX C/D：creative_id 保留在固定顺序中（无 entry 即不显示列）；
     // start_time/end_time 为 FIX D 新增（CSV 有值才显示）。
     Ad:['creative_name', 'url', 'tracking_url_start', 'tracking_url_first_quartile', 'tracking_url_midpoint', 'tracking_url_third_quartile', 'tracking_url_complete', 'tracking_url_impression', 'creative_id', 'start_time', 'end_time', 'status'],
   };
   const TVER_HORIZONTAL_FIELD_LABELS={
     Campaign:{ campaign_name:'キャンペーン名', start_datetime:'開始日時', end_datetime:'終了日時', budget:'予算', daily_budget:'日予算', budget_type:'予算タイプ', hourly_bid_weight:'時間毎予算割合', campaign_status:'キャンペーンステータス', consumption_type:'予算消化タイプ', cv_point:'CVポイント', report_target_flag:'レポート対象' },
-    'Ad Group':{ other_settings_adg:'その他設定(ADG)', adgroup_name:'広告グループ名', bid_segment:'入札セグメント', bid_segment_exclude:'入札除外セグメント', affinity:'興味関心', device:'配信デバイス', price:'入札単価', auction_type:'オークションタイプ（参考）', adgroup_start_datetime:'GP開始日時', adgroup_end_datetime:'GP終了日時', adgroup_status:'広告グループステータス', media:'放送局', local_broadcaster:'ローカル局', gender:'性別', age:'年齢', annual_income:'世帯年収', demography:'デモグラフィック', tver_video_duration:'動画尺', dmp_segment:'DMPセグメント', dmp_segment_exclude:'DMP除外セグメント', dmp_segment_expansion_threshold:'DMPセグメント拡張値', pref:'都道府県', genre:'番組ジャンル（指定）', genre_exclude:'番組ジャンル（除外）', subgenre:'番組サブジャンル（指定）', subgenre_exclude:'番組サブジャンル（除外）', contents_group:'コンテンツグループ', store_segment:'データ蓄積（通常配信）', bls_store_segment:'BLSデータ蓄積', uid_suffix:'ASR' },
+    'Ad Group':{ other_settings_adg:'その他設定(ADG)', adgroup_name:'広告グループ名', bid_segment:'入札セグメント', bid_segment_exclude:'入札除外セグメント', affinity:'興味関心', device:'配信デバイス', price:'入札単価', auction_type:'オークションタイプ（参考）', adgroup_start_datetime:'GP開始日時', adgroup_end_datetime:'GP終了日時', adgroup_status:'広告グループステータス', media:'放送局', local_broadcaster:'ローカル局', gender:'性別', age:'年齢', annual_income:'世帯年収', demography:'デモグラフィック', tv_usage_tendency:'テレビ視聴傾向', tver_video_duration:'動画尺', dmp_segment:'DMPセグメント', dmp_segment_exclude:'DMP除外セグメント', dmp_segment_expansion_threshold:'DMPセグメント拡張値', pref:'都道府県', genre:'番組ジャンル（指定）', genre_exclude:'番組ジャンル（除外）', subgenre:'番組サブジャンル（指定）', subgenre_exclude:'番組サブジャンル（除外）', contents_group:'コンテンツグループ', store_segment:'データ蓄積（通常配信）', bls_store_segment:'BLSデータ蓄積', uid_suffix:'ASR' },
     Ad:{ creative_name:'素材名', start_time:'開始時間', end_time:'終了時間', status:'広告ステータス', tracking_url_impression:'計測URL（インプレッション）' },
   };
   const TVER_HORIZONTAL_FIELD_LABELS_ZH={
     Campaign:{ campaign_name:'Campaign名称', start_datetime:'开始时间', end_datetime:'结束时间', budget:'总预算', daily_budget:'日预算', budget_type:'预算类型', hourly_bid_weight:'小时预算比例', campaign_status:'Campaign状态', consumption_type:'预算消耗方式', cv_point:'转化点', report_target_flag:'报表统计' },
-    'Ad Group':{ other_settings_adg:'其他设置（广告组）', adgroup_name:'广告组名称', bid_segment:'竞价分群', bid_segment_exclude:'竞价排除分群', affinity:'兴趣类别', device:'投放设备', price:'竞价单价', auction_type:'竞价方式（参考）', adgroup_start_datetime:'广告组开始时间', adgroup_end_datetime:'广告组结束时间', adgroup_status:'广告组状态', media:'放送局', local_broadcaster:'地方频道', gender:'性别', age:'年龄', annual_income:'家庭年收入', demography:'人口属性', tver_video_duration:'视频时长', dmp_segment:'DMP分群', dmp_segment_exclude:'DMP排除分群', dmp_segment_expansion_threshold:'DMP分群扩展值', pref:'地区', genre:'节目类型（指定）', genre_exclude:'节目类型（排除）', subgenre:'节目子类型（指定）', subgenre_exclude:'节目子类型（排除）', contents_group:'内容组', store_segment:'数据蓄积（普通投放）', bls_store_segment:'BLS数据蓄积', uid_suffix:'ASR' },
+    'Ad Group':{ other_settings_adg:'其他设置（广告组）', adgroup_name:'广告组名称', bid_segment:'竞价分群', bid_segment_exclude:'竞价排除分群', affinity:'兴趣类别', device:'投放设备', price:'竞价单价', auction_type:'竞价方式（参考）', adgroup_start_datetime:'广告组开始时间', adgroup_end_datetime:'广告组结束时间', adgroup_status:'广告组状态', media:'放送局', local_broadcaster:'地方频道', gender:'性别', age:'年龄', annual_income:'家庭年收入', demography:'人口属性', tv_usage_tendency:'电视收视倾向', tver_video_duration:'视频时长', dmp_segment:'DMP分群', dmp_segment_exclude:'DMP排除分群', dmp_segment_expansion_threshold:'DMP分群扩展值', pref:'地区', genre:'节目类型（指定）', genre_exclude:'节目类型（排除）', subgenre:'节目子类型（指定）', subgenre_exclude:'节目子类型（排除）', contents_group:'内容组', store_segment:'数据蓄积（普通投放）', bls_store_segment:'BLS数据蓄积', uid_suffix:'ASR' },
     Ad:{ creative_name:'素材名称', start_time:'开始时间', end_time:'结束时间', status:'素材状态', tracking_url_impression:'计测URL（Impression）' },
   };
   // FIX1C：既存の正式な英文表示名。field keyからの推測翻訳は行わない。
@@ -11476,10 +12126,11 @@
       const [level,field]=key.split('|');
       return '<code>'+escapeHtml(level)+' / '+escapeHtml(field)+'</code> — '+escapeHtml(buildTverHorizontalFieldLabel(level,field))+' '+count;
     }).join('；');
-    const unknown=Array.isArray(run.unknownCsvColumns) ? run.unknownCsvColumns : [];
+    const schemaChanges=run && run.csvFieldCoverage && Array.isArray(run.csvFieldCoverage.schemaChanges)
+      ? run.csvFieldCoverage.schemaChanges.filter(item=>Number(item.nonEmptyCount||0)===0) : [];
     const compared=entries.filter(item=>item.category==='AUTO_COMPARED'||item.category==='DIFFERENCE').length;
     const notCompared=entries.length-compared;
-    const unknownHtml=unknown.length ? '<section class="tver-coverage-unknown"><h4><span data-lang="zh">未知新增下载字段（不计入原始 coverage）</span><span data-lang="ja">未知の追加ダウンロード項目（元の coverage 件数には含めません）</span></h4><ul>'+unknown.map(item=>'<li><code>'+escapeHtml(item.name)+'</code>（'+escapeHtml(item.columnNumber)+' <span data-lang="zh">列</span><span data-lang="ja">列目</span>；'+escapeHtml(item.nonEmptyCount)+' <span data-lang="zh">有值</span><span data-lang="ja">値あり</span> / '+escapeHtml(item.blankCount)+' <span data-lang="zh">空白</span><span data-lang="ja">空白</span>）</li>').join('')+'</ul></section>' : '';
+    const unknownHtml=schemaChanges.length ? '<section class="tver-coverage-unknown"><h4><span data-lang="zh">新增但全空的CSV列（结构变化，不计入业务差异）</span><span data-lang="ja">追加された空欄CSV列（構造変更。業務差異には計上しません）</span></h4><ul>'+schemaChanges.map(item=>'<li><code>'+escapeHtml(item.field)+'</code>（'+escapeHtml(item.columnNumber)+' <span data-lang="zh">列</span><span data-lang="ja">列目</span>）</li>').join('')+'</ul></section>' : '';
     const manualFq=entries.some(entry=>['full_frequency_cap','fq_name','fq_object','fq_period'].includes(entry.field) && /^MANUAL_REQUIRED_FQ_/.test(String(entry.reason || '')));
     const fqNote=manualFq ? '<p class="tver-fq-manual-note"><span data-lang="zh">FQ 名称、对象、期间和次数在 CSV 中没有对应数据，需后台核对；本工具未将其计为验证成功。</span><span data-lang="ja">FQ 名称・対象・期間・回数に対応するCSV項目がないため、管理画面で確認してください。本ツールでは検証済みとしていません。</span></p>' : '';
     return '<div class="tver-coverage-breakdown">'
@@ -11511,20 +12162,95 @@
     return '<section class="tver-comparison-scope" data-comparison-scope><div class="tver-comparison-scope-inline">'+sheetHtml+'<strong><span data-lang="zh">已自动比较 '+compared+' 项</span><span data-lang="ja">比較済み '+compared+' 項目</span></strong>'+(impressionHtml ? '<span aria-hidden="true">｜</span>'+impressionHtml : '')+detailHtml+'</div></section>';
   }
 
-  // 未知 CSV 列仍单独明确提示；已知 impression 摘要由 buildTverComparisonScopeMetaHtml 内联呈现。
-  function buildTverCsvExtraHtml(run){
-    const unknown=Array.isArray(run && run.unknownCsvColumns) ? run.unknownCsvColumns : [];
-    if(!unknown.length) return '';
-    const items=unknown.map(item=>{
-      const sampleHtml=item.samples && item.samples.length
-        ? '<ul>'+item.samples.map(sample=>'<li>'+escapeHtml(sample.rowNumber+'行目：'+sample.value)+'</li>').join('')+'</ul>'
-        : '<p><span data-lang="zh">没有非空记录。</span><span data-lang="ja">値のある行はありません。</span></p>';
-      return '<li><details><summary><code>'+escapeHtml(item.name)+'</code>（'+item.columnNumber+'列目）値あり '+item.nonEmptyCount+' 件／空白 '+item.blankCount+' 件</summary>'
-        +'<p><span data-lang="zh">实际内容（前 '+String(item.samples ? item.samples.length : 0)+' 条）</span><span data-lang="ja">実際の内容（先頭 '+String(item.samples ? item.samples.length : 0)+' 件）</span></p>'+sampleHtml+'</details></li>';
+  function buildTverCsvFieldCoverageFeedbackText(ledger){
+    const alerts=ledger && Array.isArray(ledger.alerts) ? ledger.alerts : [];
+    const fieldCount=new Set(alerts.map(item=>String(item.field || '(CSV解析)'))).size;
+    const lines=['CSV未処理項目：'+fieldCount+' fields / '+alerts.length+' records'];
+    alerts.forEach(item=>{
+      const object=item.objectName || {};
+      lines.push('字段：'+String(item.fieldLabel || item.field || '')+' / CSV字段：'+String(item.field || '')+' / 列：'+String(item.columnNumber || '')+' / 行：'+String(item.rowNumber || '')
+        +' / CP：'+String(object.cp || '')+' / ADG：'+String(object.adgroup || '')+' / AD：'+String(object.ad || '')
+        +' / 原值：'+String(item.rawValue ?? '')+' / 処理区分：'+String(item.handling || item.disposition || '未処理')+' / 理由：'+String(item.reason || item.runtimeIssue || ''));
+    });
+    return lines.join('\n');
+  }
+
+  // NO001-FIX2：比較対象ではない項目（creative_id 等）の原値を、画面上の折りたたみ参照で確認できるようにする。
+  // 業務の一致／不一致件数には加算しない。
+  function buildTverCsvReferenceHtml(ledger){
+    const references=ledger && Array.isArray(ledger.references) ? ledger.references : [];
+    if(!references.length) return '';
+    const shown=references.slice(0,50);
+    const rows=shown.map(item=>{
+      const object=item.objectName || {};
+      const target=[object.cp,object.adgroup,object.ad].filter(Boolean).join(' / ');
+      return '<tr><td>'+escapeHtml(item.fieldLabel || item.field || '')+'</td>'
+        +'<td><code>'+escapeHtml(item.field || '')+'</code></td>'
+        +'<td>'+escapeHtml(target || '—')+'</td>'
+        +'<td><code>'+escapeHtml(item.rawValue ?? '')+'</code></td>'
+        +'<td>'+escapeHtml(item.handling || item.disposition || '')+'</td></tr>';
     }).join('');
-    return '<section class="tver-csv-extra" aria-label="CSVの追加項目"><div class="tver-csv-extra-item" data-csv-extra-unknown="1">'
-      +'<p class="tver-csv-extra-notice"><span data-lang="zh">检测到未支持的 CSV 新字段，请联系开发人员确认。（'+unknown.length+' 个字段）</span><span data-lang="ja">未対応の CSV 新規項目があります。開発担当者へご連絡ください。（'+unknown.length+' 項目）</span></p>'
-      +'<ul>'+items+'</ul></div></section>';
+    const more=references.length>shown.length
+      ? '<p><span data-lang="zh">其余 '+(references.length-shown.length)+' 件同样输出到全件CSV。</span><span data-lang="ja">残り '+(references.length-shown.length)+' 件も全件CSVに出力します。</span></p>' : '';
+    return '<section class="tver-csv-extra tver-csv-reference" aria-label="対象外・参考項目">'
+      +'<details data-csv-reference><summary><strong><span data-lang="zh">対象外・参考項目（原値確認）</span><span data-lang="ja">対象外・参考項目（原値確認）</span>（'+references.length+'）</strong></summary>'
+      +'<p><span data-lang="zh">这些项目不作为比较对象。此处仅用于确认原值与去向，不计入一致、不一致和要确认数量；同样的原值也输出到全件CSV。</span><span data-lang="ja">比較対象ではない項目です。原値と出力先の確認用で、一致・不一致・要確認の件数には加算しません。同じ原値は全件CSVにも出力します。</span></p>'
+      +'<div class="table-wrap"><table class="results-table"><thead><tr><th>項目</th><th>CSV列</th><th>対象</th><th>原値</th><th>扱い</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+      +more+'</details></section>';
+  }
+
+  function buildTverCsvFieldCoverageHtml(ledger){
+    const alerts=ledger && Array.isArray(ledger.alerts) ? ledger.alerts : [];
+    if(!alerts.length) return '';
+    const groups=new Map();
+    alerts.forEach(item=>{
+      const key=String(item.field || '(CSV解析)');
+      if(!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(item);
+    });
+    const fields=[...groups.entries()].map(([field,items])=>{
+      const label=items[0].fieldLabel || field;
+      const columns=[...new Set(items.map(item=>String(item.columnNumber || '—'))) ].join(' / ');
+      const objectCount=new Set(items.map(item=>{const object=item.objectName || {};return [object.cp||'',object.adgroup||'',object.ad||''].join('|');})).size;
+      const details=items.map(item=>{
+        const object=item.objectName || {};
+        return '<li class="tver-csv-field-coverage-entry">'
+          +'<div><strong>CSV列 '+escapeHtml(item.columnNumber || '—')+' / 行 '+escapeHtml(item.rowNumber || '—')+'</strong></div>'
+          +'<div>CP：'+escapeHtml(object.cp || '—')+' / ADG：'+escapeHtml(object.adgroup || '—')+' / AD：'+escapeHtml(object.ad || '—')+'</div>'
+          +'<div>原值：<code>'+escapeHtml(item.rawValue ?? '')+'</code></div>'
+          +'<div>処理区分：'+escapeHtml(item.handling || item.disposition || '未処理')+'</div>'
+          +'<div>未処理理由：'+escapeHtml(item.reason || item.runtimeIssue || '')+'</div></li>';
+      }).join('');
+      return '<details class="tver-csv-field-coverage-field"><summary><strong>'+escapeHtml(label)+'</strong> <code>'+escapeHtml(field)+'</code>（CSV列 '+escapeHtml(columns)+' / '+objectCount+' <span data-lang="zh">个对象</span><span data-lang="ja">対象</span>）</summary><ul>'+details+'</ul></details>';
+    }).join('');
+    const fieldCount=groups.size;
+    return '<section class="tver-csv-extra tver-csv-field-coverage" aria-label="CSV 未処理項目">'
+      +'<details data-csv-field-coverage><summary><strong><span data-lang="zh">CSV 未处理项目</span><span data-lang="ja">CSV 未処理項目</span>（'+fieldCount+' <span data-lang="zh">个字段</span><span data-lang="ja">項目</span>）</strong></summary>'
+      +'<p><span data-lang="zh">存在未处理CSV数据；本案件尚未完成全面校正。下列项目不重复计入业务不一致数量。</span><span data-lang="ja">未処理CSVデータがあります。全面校正は未完了です。以下は業務上の不一致件数に重複計上しません。</span></p>'
+      +'<button class="tver-csv-field-coverage-copy" type="button" data-action="copy-csv-field-coverage"><span data-lang="zh">复制反馈内容</span><span data-lang="ja">フィードバック内容をコピー</span></button><span data-copy-feedback aria-live="polite"></span>'
+      +fields+'</details></section>';
+  }
+
+  async function copyTverCsvFieldCoverageFeedback(button,doc){
+    const ledger=tverPageState.run && tverPageState.run.csvFieldCoverage;
+    const text=buildTverCsvFieldCoverageFeedbackText(ledger);
+    if(!text || !button) return {ok:false,code:'CSV_FIELD_COVERAGE_EMPTY'};
+    let ok=false;
+    try{
+      if(typeof navigator!=='undefined' && navigator.clipboard && typeof navigator.clipboard.writeText==='function'){
+        await navigator.clipboard.writeText(text);ok=true;
+      }else if(doc && doc.createElement && doc.body && typeof doc.execCommand==='function'){
+        const textarea=doc.createElement('textarea');textarea.value=text;textarea.setAttribute('readonly','');textarea.style.position='fixed';textarea.style.opacity='0';doc.body.appendChild(textarea);textarea.select();ok=Boolean(doc.execCommand('copy'));if(textarea.remove)textarea.remove();else if(textarea.parentNode)textarea.parentNode.removeChild(textarea);
+      }
+    }catch(error){ok=false;}
+    const feedback=button.parentNode && button.parentNode.querySelector ? button.parentNode.querySelector('[data-copy-feedback]') : null;
+    if(feedback) feedback.textContent=ok ? '已复制 / コピーしました' : '复制失败，请手动选择 / コピーに失敗しました';
+    button.setAttribute('data-copy-state',ok ? 'copied' : 'failed');
+    return {ok,code:ok ? 'COPIED' : 'CLIPBOARD_UNAVAILABLE'};
+  }
+
+  function buildTverCsvExtraHtml(run){
+    return buildTverCsvFieldCoverageHtml(run && run.csvFieldCoverage) + buildTverCsvReferenceHtml(run && run.csvFieldCoverage);
   }
 
   function renderTverRun(run, options){
@@ -11699,15 +12425,20 @@
   }
 
   // 20261122_NO001：識別できない理由を「列見出し重複／必須項目の欠落／その他」で言い分ける。
-  function tverCsvSchemaFailureMessage(schema){
+  function tverCsvSchemaFailureMessage(schema,parseIssues){
     const duplicate=(schema && schema.duplicateHeaders) || [];
     const missing=(schema && schema.missingHeaders) || [];
-    if(duplicate.length) return 'CSVの列見出しが重複しています（'+duplicate.join('、')+'）。データ構造を確認してください。';
+    const issues=Array.isArray(parseIssues) ? parseIssues : [];
+    const rowIssues=issues.filter(issue=>issue && issue.code==='CSV_COLUMN_COUNT_MISMATCH');
+    const rowNote=rowIssues.length ? ' CSV行の列数異常：'+rowIssues.map(issue=>String(issue.rowNumber)+'行目（期待 '+String(issue.expected)+'／実際 '+String(issue.actual)+' 列）').join('、')+'。' : '';
+    if(duplicate.length) return 'CSVの列見出しが重複しています（'+duplicate.join('、')+'）。データ構造を確認してください。'+rowNote;
     if(missing.length){
       const head=missing.slice(0,10).join('、');
-      return 'CSVの必須項目が不足しています（'+head+(missing.length>10 ? ' 他'+String(missing.length-10)+'件' : '')+'）。';
+      return 'CSVの必須項目が不足しています（'+head+(missing.length>10 ? ' 他'+String(missing.length-10)+'件' : '')+'）。'+rowNote;
     }
-    return 'CSVとして識別できません（TVer CSV Schemaを確認できません）。';
+    const otherIssues=issues.filter(issue=>issue && !['CSV_SCHEMA_UNRECOGNIZED','CSV_COLUMN_COUNT_MISMATCH','CSV_CANONICAL_HEADER_DUPLICATE'].includes(issue.code));
+    const issueNote=otherIssues.length ? ' CSV解析問題：'+otherIssues.map(issue=>String(issue.code)+(issue.lineNumber ? '（'+issue.lineNumber+'行）' : '')).join('、')+'。' : '';
+    return 'CSVとして識別できません（TVer CSV Schemaを確認できません）。'+rowNote+issueNote;
   }
 
   function identifyTverCsvText(text, options){
@@ -11720,7 +12451,7 @@
       return {
         ok:false, role:'csv',
         code:duplicate ? 'CSV_HEADER_DUPLICATE' : (schema.missingHeaders || []).length ? 'CSV_REQUIRED_HEADER_MISSING' : 'CSV_SCHEMA_UNRECOGNIZED',
-        parsedCsv:null, schemaKind:null, message:tverCsvSchemaFailureMessage(schema),
+        parsedCsv:null, schemaKind:null, message:tverCsvSchemaFailureMessage(schema,issues),
       };
     }
     const unknownHeaders=schema.unknownHeaders || [];
@@ -12334,8 +13065,8 @@
       const settingIssue=settingParseBlockingIssue(settingModel);
       if(settingIssue) throw new Error('設定表または参照シートを確認できません（'+settingIssue.code+'）。');
       const parsedCsv=parseCsvText(csvText,{fileName:config.csvFileName || csvFile && csvFile.name || ''});
-      if(!parsedCsv.schema.kind) throw new Error('CSVを比較に使用できません。'+tverCsvSchemaFailureMessage(parsedCsv.schema));
-      if(parsedCsv.parseIssues.some(issue=>issue.code==='CSV_SCHEMA_UNRECOGNIZED')) throw new Error('CSVを比較に使用できません。'+tverCsvSchemaFailureMessage(parsedCsv.schema));
+      if(!parsedCsv.schema.kind) throw new Error('CSVを比較に使用できません。'+tverCsvSchemaFailureMessage(parsedCsv.schema,parsedCsv.parseIssues));
+      if(parsedCsv.parseIssues.some(issue=>issue.code==='CSV_SCHEMA_UNRECOGNIZED')) throw new Error('CSVを比較に使用できません。'+tverCsvSchemaFailureMessage(parsedCsv.schema,parsedCsv.parseIssues));
       const dictionaryState=validateIdDictionaries(getTverIdDictionaries());
       if(!dictionaryState.valid) throw new Error('ID主データの検証に失敗しました。');
       const csvTree=parsedCsv.schema.kind==='edit-with-ids' ? buildEditTree(parsedCsv) : buildRegisterTree(parsedCsv);
@@ -12481,6 +13212,8 @@
         field.setAttribute('data-coverage-loaded','true');
         return;
       }
+      const copyButton=target&&typeof target.closest==='function' ? target.closest('[data-action="copy-csv-field-coverage"]') : null;
+      if(copyButton){copyTverCsvFieldCoverageFeedback(copyButton,document);return;}
       const action=target&&target.getAttribute&&target.getAttribute('data-action');
       if(action==='scope-language'){setTverUiLanguage(target.getAttribute('data-language'),document);return;}
       if(action==='export-results-all'){safeExportTverResultCsv(document);return;}
