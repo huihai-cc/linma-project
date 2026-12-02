@@ -256,6 +256,34 @@
   tr[data-group-key][data-row-level][hidden]{display:none!important}
   .tver-field-source-mark{display:inline-block;margin-left:4px;padding:0 4px;border:1px solid currentColor;border-radius:3px;font-size:10px;font-weight:700;line-height:1.5;vertical-align:middle;opacity:.85}
 </style>
+<style>
+  /* 20261202_NO001：比較詳細／対象外・参考項目をモーダルへ移設（表示のみ。判定・集計・CSV出力は不変）。 */
+  .tver-result-detail-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:0 0 auto;min-width:0;margin-left:auto}
+  .tver-detail-button{min-height:42px;padding:8px 14px;border:1px solid #90a4ae;border-radius:4px;background:#fff;color:#1b3a4b;font-weight:700;font-size:13px;line-height:1.3;cursor:pointer;white-space:normal;text-align:left}
+  .tver-detail-button:hover{background:#eef3f6}
+  .tver-detail-button:focus-visible{outline:3px solid #e74c3c;outline-offset:2px}
+  .tver-modal-backdrop{position:fixed;inset:0;z-index:1500;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(18,28,36,.55)}
+  .tver-modal-backdrop[hidden]{display:none}
+  .tver-modal{display:flex;flex-direction:column;width:min(1200px,84vw);max-width:1200px;max-height:85vh;background:#fff;border-radius:10px;box-shadow:0 18px 48px rgba(0,0,0,.34);overflow:hidden}
+  .tver-modal-head{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:13px 18px;border-bottom:1px solid #dce2e4;background:#f5f8fa}
+  .tver-modal-title{margin:0;font-size:18px;line-height:1.35;color:#1b3a4b}
+  .tver-modal-close{flex:0 0 auto;margin-left:auto;width:38px;height:38px;border:1px solid #b0bec5;border-radius:6px;background:#fff;color:#263238;font-size:20px;font-weight:700;line-height:1;cursor:pointer}
+  .tver-modal-close:hover{background:#eceff1}
+  .tver-modal-close:focus-visible{outline:3px solid #e74c3c;outline-offset:2px}
+  .tver-modal-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px 18px;background:#fff}
+  .tver-modal-foot{flex:0 0 auto;display:flex;justify-content:flex-end;gap:8px;padding:11px 18px;border-top:1px solid #dce2e4;background:#f7f9fa}
+  .tver-modal-foot button{min-height:38px;padding:8px 24px;border:1px solid #b0bec5;border-radius:6px;background:#fff;color:#2c3e50;font-weight:700;cursor:pointer}
+  .tver-modal-foot button:hover{background:#eceff1}
+  .tver-modal-foot button:focus-visible{outline:3px solid #e74c3c;outline-offset:2px}
+  .tver-modal-backdrop[data-ui-language="zh"] [data-lang="ja"],.tver-modal-backdrop[data-ui-language="ja"] [data-lang="zh"]{display:none!important}
+  .tver-detail-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:8px 10px;border-radius:5px;background:#eef3f6;color:#33454f;font-size:13px;font-weight:600}
+  .tver-detail-meta>strong{font-size:14px}
+  .tver-detail-meta .tver-compared-sheet{padding:4px 8px;border:1px solid #b0bec5;border-radius:4px;background:#fff;color:#1b3a4b;font-size:13px;font-weight:700;white-space:normal;overflow-wrap:anywhere}
+  .tver-detail-section+.tver-detail-section{margin-top:14px;padding-top:12px;border-top:1px solid #dce2e4}
+  @media(max-width:720px){.tver-modal-backdrop{padding:10px}.tver-modal{width:100%;max-height:90vh}}
+  /* 20261202_NO001：125% 相当（1280 CSS px）でも 1 行に収める。補助注記は狭幅で省略する。 */
+  @media(max-width:1366px){.tver-result-bar{gap:8px}.tver-result-tools{gap:6px}.tver-result-tools .tver-export-note{display:none}.tver-result-summary .status-count{min-width:88px;padding:8px}}
+</style>
 </head>
 <body>
   <script src="qc-auth.js"></script>
@@ -288,6 +316,27 @@
     <section class="control-bar tver-action-result" aria-label="チェック操作と結果"><button class="btn btn-primary" id="run-check" type="button" disabled>チェック開始</button><button class="btn btn-secondary" id="reset-check" type="button" disabled>リセット</button><div class="tver-result-summary hidden" id="tver-result-summary" aria-live="polite"></div></section>
     <p class="notice hidden" id="page-notice" role="status"></p>
     <section class="results hidden" id="results-panel" aria-live="polite"></section>
+    <!-- 20261202_NO001：比較詳細／対象外・参考項目はページ内モーダルで表示する（新規ページ・別タブなし）。 -->
+    <div class="tver-modal-backdrop" id="tver-detail-modal" data-tver-modal="detail" hidden>
+      <div class="tver-modal" role="dialog" aria-modal="true" aria-labelledby="tver-detail-modal-title">
+        <div class="tver-modal-head">
+          <h2 class="tver-modal-title" id="tver-detail-modal-title"><span data-lang="zh">比较详细</span><span data-lang="ja">比較詳細</span></h2>
+          <button type="button" class="tver-modal-close" data-tver-modal-close aria-label="閉じる">×</button>
+        </div>
+        <div class="tver-modal-body" id="tver-detail-modal-body" data-tver-modal-body></div>
+        <div class="tver-modal-foot"><button type="button" data-tver-modal-close>閉じる</button></div>
+      </div>
+    </div>
+    <div class="tver-modal-backdrop" id="tver-reference-modal" data-tver-modal="reference" hidden>
+      <div class="tver-modal" role="dialog" aria-modal="true" aria-labelledby="tver-reference-modal-title">
+        <div class="tver-modal-head">
+          <h2 class="tver-modal-title" id="tver-reference-modal-title"><span data-lang="zh">対象外・参考項目</span><span data-lang="ja">対象外・参考項目</span></h2>
+          <button type="button" class="tver-modal-close" data-tver-modal-close aria-label="閉じる">×</button>
+        </div>
+        <div class="tver-modal-body" id="tver-reference-modal-body" data-tver-modal-body></div>
+        <div class="tver-modal-foot"><button type="button" data-tver-modal-close>閉じる</button></div>
+      </div>
+    </div>
   </main>
 
   <script src="xlsx.full.min.js"></script>
@@ -12143,23 +12192,35 @@
       +unknownHtml+'</div>';
   }
 
-  // 20261124：摘要保留自动比较数量；Impression 计数并入同一行，细项按真实 coverage 分组展开。
-  function buildTverComparisonScopeMetaHtml(run){
+  // 20261202_NO001：照合メタ情報（今回のSheet／比較済み件数／Impression）は
+  // 比較詳細モーダル内へ移設した。表示位置のみの変更で、件数・判定・集計は不変。
+  function buildTverComparisonMetaLineHtml(run){
     const coverage=run && run.coverage;
     const comparedSheetName=run && typeof run.selectedSheetName==='string' ? run.selectedSheetName : '';
-    // 20261125_NO001 FIX2：今回の照合に使った Sheet を常に明示する（切替後の取り違えを防ぐ）。
     const sheetHtml=comparedSheetName
       ? '<span class="tver-compared-sheet" data-compared-sheet="'+escapeHtml(comparedSheetName)+'"><span data-lang="zh">本次比较 Sheet：'+escapeHtml(comparedSheetName)+'</span><span data-lang="ja">今回の照合Sheet：'+escapeHtml(comparedSheetName)+'</span></span>'
       : '';
-    if(!coverage || !Array.isArray(coverage.entries)) return sheetHtml ? '<section class="tver-comparison-scope" data-comparison-scope><div class="tver-comparison-scope-inline">'+sheetHtml+'</div></section>' : '';
+    if(!coverage || !Array.isArray(coverage.entries)){
+      return sheetHtml ? '<div class="tver-detail-meta" data-comparison-scope>'+sheetHtml+'</div>' : '';
+    }
     const compared=coverage.entries.filter(record=>record.category==='AUTO_COMPARED' || record.category==='DIFFERENCE').length;
     const impression=(Array.isArray(run.optionalCsvColumns) ? run.optionalCsvColumns : []).find(item=>item.name==='tracking_url_impression');
     const impressionHtml=impression
       ? '<span class="tver-impression-summary" data-impression-summary><span data-lang="zh">Impression：有值 '+Number(impression.nonEmptyCount||0)+' / 空白 '+Number(impression.blankCount||0)+'（'+(Number(impression.nonEmptyCount||0)>0?'需确认':'允许')+'）</span><span data-lang="ja">Impression：値あり '+Number(impression.nonEmptyCount||0)+' / 空白 '+Number(impression.blankCount||0)+'（'+(Number(impression.nonEmptyCount||0)>0?'要確認':'許容')+'）</span></span>'
       : '';
-    const detail=buildTverCoverageBreakdownHtml(run);
-    const detailHtml='<details class="tver-comparison-scope-detail" data-comparison-scope-detail><summary><span data-lang="zh">检查范围</span><span data-lang="ja">照合範囲</span></summary><div class="tver-comparison-scope-body">'+detail+'</div></details>';
-    return '<section class="tver-comparison-scope" data-comparison-scope><div class="tver-comparison-scope-inline">'+sheetHtml+'<strong><span data-lang="zh">已自动比较 '+compared+' 项</span><span data-lang="ja">比較済み '+compared+' 項目</span></strong>'+(impressionHtml ? '<span aria-hidden="true">｜</span>'+impressionHtml : '')+detailHtml+'</div></section>';
+    return '<div class="tver-detail-meta" data-comparison-scope>'+sheetHtml
+      +'<strong><span data-lang="zh">已自动比较 '+compared+' 项</span><span data-lang="ja">比較済み '+compared+' 項目</span></strong>'
+      +(impressionHtml ? '<span aria-hidden="true">｜</span>'+impressionHtml : '')
+      +'</div>';
+  }
+
+  // 比較詳細モーダルの本文。既存の集計・分類・明細ビルダーをそのまま再利用する。
+  function buildTverComparisonDetailHtml(run){
+    if(!run) return '';
+    const breakdown=buildTverCoverageBreakdownHtml(run);
+    return buildTverComparisonMetaLineHtml(run)
+      +(breakdown ? '<section class="tver-detail-section" data-comparison-detail>'+breakdown+'</section>' : '')
+      +buildTverCsvFieldCoverageHtml(run && run.csvFieldCoverage);
   }
 
   function buildTverCsvFieldCoverageFeedbackText(ledger){
@@ -12177,7 +12238,7 @@
 
   // NO001-FIX2：比較対象ではない項目（creative_id 等）の原値を、画面上の折りたたみ参照で確認できるようにする。
   // 業務の一致／不一致件数には加算しない。
-  function buildTverCsvReferenceHtml(ledger){
+  function buildTverCsvReferenceContentHtml(ledger){
     const references=ledger && Array.isArray(ledger.references) ? ledger.references : [];
     if(!references.length) return '';
     const shown=references.slice(0,50);
@@ -12192,11 +12253,19 @@
     }).join('');
     const more=references.length>shown.length
       ? '<p><span data-lang="zh">其余 '+(references.length-shown.length)+' 件同样输出到全件CSV。</span><span data-lang="ja">残り '+(references.length-shown.length)+' 件も全件CSVに出力します。</span></p>' : '';
+    return '<p><span data-lang="zh">这些项目不作为比较对象。此处仅用于确认原值与去向，不计入一致、不一致和要确认数量；同样的原值也输出到全件CSV。</span><span data-lang="ja">比較対象ではない項目です。原値と出力先の確認用で、一致・不一致・要確認の件数には加算しません。同じ原値は全件CSVにも出力します。</span></p>'
+      +'<div class="table-wrap"><table class="results-table"><thead><tr><th>項目</th><th>CSV列</th><th>対象</th><th>原値</th><th>扱い</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+      +more;
+  }
+
+  // 既存の折りたたみ参照（API 契約は据え置き）。画面では対象外・参考項目モーダルの本文を使う。
+  function buildTverCsvReferenceHtml(ledger){
+    const references=ledger && Array.isArray(ledger.references) ? ledger.references : [];
+    if(!references.length) return '';
     return '<section class="tver-csv-extra tver-csv-reference" aria-label="対象外・参考項目">'
       +'<details data-csv-reference><summary><strong><span data-lang="zh">対象外・参考項目（原値確認）</span><span data-lang="ja">対象外・参考項目（原値確認）</span>（'+references.length+'）</strong></summary>'
-      +'<p><span data-lang="zh">这些项目不作为比较对象。此处仅用于确认原值与去向，不计入一致、不一致和要确认数量；同样的原值也输出到全件CSV。</span><span data-lang="ja">比較対象ではない項目です。原値と出力先の確認用で、一致・不一致・要確認の件数には加算しません。同じ原値は全件CSVにも出力します。</span></p>'
-      +'<div class="table-wrap"><table class="results-table"><thead><tr><th>項目</th><th>CSV列</th><th>対象</th><th>原値</th><th>扱い</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
-      +more+'</details></section>';
+      +buildTverCsvReferenceContentHtml(ledger)
+      +'</details></section>';
   }
 
   function buildTverCsvFieldCoverageHtml(ledger){
@@ -12249,10 +12318,6 @@
     return {ok,code:ok ? 'COPIED' : 'CLIPBOARD_UNAVAILABLE'};
   }
 
-  function buildTverCsvExtraHtml(run){
-    return buildTverCsvFieldCoverageHtml(run && run.csvFieldCoverage) + buildTverCsvReferenceHtml(run && run.csvFieldCoverage);
-  }
-
   function renderTverRun(run, options){
     const config=options || {};
     const filters={ ...defaultFilters(), ...(config.filters || tverPageState.filters) };
@@ -12277,8 +12342,15 @@
     const resultToolsHtml=buildTverCoverageHtml(run);
     // 20261125_NO001 FIX2：操作行は「チェック開始・リセット・3 計数・CSV 導線・説明」を左から並べ、
     // 「照合済み／Impression／照合範囲」は右側の余白にまとめる。入り切らない時はグループごと次行へ回す。
-    const scopeGroupHtml=`<span class="tver-result-bar-spacer" aria-hidden="true"></span><div class="tver-result-scope-group" data-result-scope-group>${buildTverComparisonScopeMetaHtml(run)}</div>`;
-    const summaryContentHtml=`<div class="tver-result-bar"><div class="status-counts">${statusHtml}</div>${resultToolsHtml}${scopeGroupHtml}</div>${buildTverCsvExtraHtml(run)}`;
+    // 20261202_NO001：右側は「比較詳細」「対象外・参考項目（件数）」の 2 ボタンのみ。
+    // 中身はモーダルへ退避し、主ページの縦占有を無くす（件数・判定は従来どおり）。
+    const referenceCount=run && run.csvFieldCoverage && Array.isArray(run.csvFieldCoverage.references) ? run.csvFieldCoverage.references.length : 0;
+    const detailActionsHtml='<div class="tver-result-detail-actions" data-result-detail-actions>'
+      +'<button type="button" class="tver-detail-button" data-tver-modal-open="detail" aria-haspopup="dialog" aria-controls="tver-detail-modal">比較詳細</button>'
+      +(referenceCount>0 ? '<button type="button" class="tver-detail-button" data-tver-modal-open="reference" aria-haspopup="dialog" aria-controls="tver-reference-modal">対象外・参考項目（'+referenceCount+'）</button>' : '')
+      +'</div>';
+    const scopeGroupHtml=`<span class="tver-result-bar-spacer" aria-hidden="true"></span>${detailActionsHtml}`;
+    const summaryContentHtml=`<div class="tver-result-bar"><div class="status-counts">${statusHtml}</div>${resultToolsHtml}${scopeGroupHtml}</div>`;
     const summaryHtml=`<div class="tver-result-summary" aria-label="チェック結果">${summaryContentHtml}</div>`;
     const diagnosticsHtml=run && run.diagnostics && run.diagnostics.length ? `<details><summary>診断コード（${run.diagnostics.length}件）</summary><pre>${escapeHtml(run.diagnostics.map(issue => issue.code || String(issue)).join('\n'))}</pre></details>` : '';
     const surveyParentScopeHtml=(run && run.diagnostics || []).filter(issue=>issue.code==='SURVEY_NORMAL_SP_PARENT_SCOPE_UNCONFIRMED')
@@ -12292,10 +12364,78 @@
       if(resultSummary){ resultSummary.innerHTML=summaryContentHtml+buildTverManualMappingHtml(run); resultSummary.setAttribute && resultSummary.setAttribute('data-ui-language',tverUiLanguage); resultSummary.classList && resultSummary.classList.remove('hidden'); }
       const panel=doc.getElementById('results-panel');
       if(panel){ panel.innerHTML=resultSummary ? mainHtml : html; panel.setAttribute && panel.setAttribute('data-ui-language',tverUiLanguage); panel.classList && panel.classList.remove('hidden'); bindTverHorizontalInteractions(panel); syncTverHorizontalScrollAccess(panel); syncTverHorizontalHeaderHeights(panel); scheduleTverHorizontalStickySync(panel); }
+      // 20261202_NO001：モーダル本文も毎回の結果から再生成する（再チェック後は最新結果のみ）。
+      renderTverDetailModals(run, doc);
       syncTverUnifiedNavigator(doc, config);
       updateActionButtons(doc);
     }
     return { html, displayedEntries:shown, statusCounts, activeLevel };
+  }
+
+  // 20261202_NO001：比較詳細／対象外・参考項目のページ内モーダル制御。
+  // 開閉のみを行い、照合の再実行や状態変更は行わない（主ページのタブ・スクロール位置は保持）。
+  const TVER_MODAL_IDS={ detail:'tver-detail-modal', reference:'tver-reference-modal' };
+  let tverModalLastTrigger=null;
+
+  function renderTverDetailModals(run,doc){
+    const root=doc || (typeof document!=='undefined' ? document : null);
+    if(!root) return;
+    const detailBody=getElement(root,'tver-detail-modal-body');
+    const referenceBody=getElement(root,'tver-reference-modal-body');
+    if(detailBody) detailBody.innerHTML=run ? buildTverComparisonDetailHtml(run) : '';
+    if(referenceBody){
+      const content=run ? buildTverCsvReferenceContentHtml(run && run.csvFieldCoverage) : '';
+      referenceBody.innerHTML=content ? '<div class="tver-csv-extra tver-csv-reference" data-csv-reference>'+content+'</div>' : '';
+    }
+    Object.keys(TVER_MODAL_IDS).forEach(name=>{
+      const backdrop=getElement(root,TVER_MODAL_IDS[name]);
+      if(!backdrop) return;
+      backdrop.setAttribute('data-ui-language',tverUiLanguage);
+      if(!run) backdrop.setAttribute('hidden','');
+    });
+  }
+
+  function tverModalBackdrop(name,doc){
+    const root=doc || (typeof document!=='undefined' ? document : null);
+    const id=TVER_MODAL_IDS[name];
+    return root && id ? getElement(root,id) : null;
+  }
+
+  function openTverModal(name,doc){
+    const root=doc || (typeof document!=='undefined' ? document : null);
+    const backdrop=tverModalBackdrop(name,root);
+    if(!backdrop || !tverPageState.run) return false;
+    Object.keys(TVER_MODAL_IDS).forEach(other=>{
+      if(other===name) return;
+      const otherBackdrop=tverModalBackdrop(other,root);
+      if(otherBackdrop) otherBackdrop.setAttribute('hidden','');
+    });
+    tverModalLastTrigger=root && root.activeElement ? root.activeElement : null;
+    backdrop.setAttribute('data-ui-language',tverUiLanguage);
+    backdrop.removeAttribute('hidden');
+    const body=backdrop.querySelector('[data-tver-modal-body]');
+    if(body) body.scrollTop=0;
+    const focusTarget=backdrop.querySelector('.tver-modal-close');
+    if(focusTarget && typeof focusTarget.focus==='function') focusTarget.focus();
+    return true;
+  }
+
+  function closeTverModalByName(name,doc,restoreFocus){
+    const root=doc || (typeof document!=='undefined' ? document : null);
+    const backdrop=tverModalBackdrop(name,root);
+    if(!backdrop) return false;
+    const wasOpen=!backdrop.hasAttribute('hidden');
+    backdrop.setAttribute('hidden','');
+    if(wasOpen && restoreFocus && tverModalLastTrigger && tverModalLastTrigger.isConnected && typeof tverModalLastTrigger.focus==='function') tverModalLastTrigger.focus();
+    if(wasOpen) tverModalLastTrigger=null;
+    return wasOpen;
+  }
+
+  function closeAllTverModals(doc){
+    let closed=false;
+    Object.keys(TVER_MODAL_IDS).forEach(name=>{ if(closeTverModalByName(name,doc,false)) closed=true; });
+    tverModalLastTrigger=null;
+    return closed;
   }
 
   function getElement(doc, id){
@@ -12308,23 +12448,34 @@
     const root=doc || (typeof document!=='undefined' ? document : null);
     const summary=getElement(root,'tver-result-summary');
     const resultsPanel=getElement(root,'results-panel');
+    const detailBody=getElement(root,'tver-detail-modal-body');
     if(summary) summary.setAttribute('data-ui-language',language);
     if(resultsPanel) resultsPanel.setAttribute('data-ui-language',language);
+    // 20261202_NO001：モーダルは #tver-result-summary の外なので、言語属性を個別に付与する。
+    Object.keys(TVER_MODAL_IDS).forEach(name=>{
+      const backdrop=getElement(root,TVER_MODAL_IDS[name]);
+      if(backdrop) backdrop.setAttribute('data-ui-language',language);
+    });
     if(summary && typeof summary.querySelectorAll==='function'){
       summary.querySelectorAll('[data-action="scope-language"]').forEach(button=>{
         button.setAttribute('aria-pressed',String(button.getAttribute('data-language')===language));
       });
     }
+    if(detailBody && typeof detailBody.querySelectorAll==='function'){
+      detailBody.querySelectorAll('[data-action="scope-language"]').forEach(button=>{
+        button.setAttribute('aria-pressed',String(button.getAttribute('data-language')===language));
+      });
+    }
     if(!summary || !resultsPanel || !tverPageState.run) return;
 
-    const scopeDetail=summary.querySelector && summary.querySelector('[data-comparison-scope-detail]');
-    const scopeWasOpen=Boolean(scopeDetail && scopeDetail.open);
-    const openCoverageGroups=summary.querySelectorAll
-      ? [...summary.querySelectorAll('details.tver-coverage-field[open]')].map(group=>({
+    // 言語切替は再描画を伴うため、比較詳細モーダルの展開状態とスクロール位置を退避・復元する。
+    const openCoverageGroups=detailBody && detailBody.querySelectorAll
+      ? [...detailBody.querySelectorAll('details.tver-coverage-field[open]')].map(group=>({
         indexes:String(group.getAttribute('data-entry-indexes') || ''),
         loaded:group.getAttribute('data-coverage-loaded')==='true',
       }))
       : [];
+    const detailScrollTop=detailBody ? Number(detailBody.scrollTop) || 0 : 0;
     const scrollPositions=new Map();
     if(resultsPanel.querySelectorAll){
       resultsPanel.querySelectorAll('.tver-horizontal-scroll').forEach(scroll=>{
@@ -12341,15 +12492,11 @@
       newLifecycle:false,
     });
 
-    const refreshedSummary=getElement(root,'tver-result-summary');
     const refreshedResults=getElement(root,'results-panel');
-    const refreshedScope=refreshedSummary && refreshedSummary.querySelector
-      ? refreshedSummary.querySelector('[data-comparison-scope-detail]')
-      : null;
-    if(refreshedScope && scopeWasOpen) refreshedScope.open=true;
-    if(refreshedSummary && openCoverageGroups.length && refreshedSummary.querySelectorAll){
+    const refreshedDetail=getElement(root,'tver-detail-modal-body');
+    if(refreshedDetail && openCoverageGroups.length && refreshedDetail.querySelectorAll){
       const byIndexes=new Map(openCoverageGroups.map(item=>[item.indexes,item]));
-      refreshedSummary.querySelectorAll('details.tver-coverage-field').forEach(group=>{
+      refreshedDetail.querySelectorAll('details.tver-coverage-field').forEach(group=>{
         const indexes=String(group.getAttribute('data-entry-indexes') || '');
         const saved=byIndexes.get(indexes);
         if(!saved) return;
@@ -12365,6 +12512,7 @@
         group.setAttribute('data-coverage-loaded','true');
       });
     }
+    if(refreshedDetail) refreshedDetail.scrollTop=detailScrollTop;
     if(refreshedResults && refreshedResults.querySelectorAll){
       refreshedResults.querySelectorAll('.tver-horizontal-scroll').forEach(scroll=>{
         const table=scroll.querySelector && scroll.querySelector('.tver-horizontal-table[data-level]');
@@ -12902,6 +13050,12 @@
     resetTverNavigator();
     // 20261125_NO002 FIX3-FIX1：前回実行の折り畳み状態を次の結果へ持ち越さない。
     if(typeof resetTverGroupCollapseState==='function') resetTverGroupCollapseState();
+    // 20261202_NO001：前案件の明細をモーダルに残さない（開いていれば閉じる）。
+    closeAllTverModals(doc);
+    const detailBody=getElement(doc,'tver-detail-modal-body');
+    if(detailBody) detailBody.innerHTML='';
+    const referenceBody=getElement(doc,'tver-reference-modal-body');
+    if(referenceBody) referenceBody.innerHTML='';
     const panel=getElement(doc, 'results-panel');
     if(panel){ panel.innerHTML=''; panel.scrollLeft=0; panel.classList && panel.classList.add('hidden'); }
     const summary=getElement(doc, 'tver-result-summary');
@@ -13192,7 +13346,9 @@
     const stage=getElement(document,'comparison-stage');
     if(stage) stage.addEventListener('change',event=>selectTverComparisonStage(event.target.value,document));
     const coveragePanel=getElement(document,'tver-result-summary');
-    if(coveragePanel) coveragePanel.addEventListener('click',event=>{
+    // 20261202_NO001：明細はモーダル本文へ移ったため、同じ操作ハンドラを
+    // サマリ（CSV 出力・ヒント等）と両モーダル本文に共通で割り当てる。
+    const handleTverDetailClick=event=>{
       const target=event.target;
       const fieldSummary=target&&typeof target.closest==='function' ? target.closest('summary[data-coverage-field]') : null;
       if(fieldSummary){
@@ -13219,6 +13375,34 @@
       if(action==='export-results-all'){safeExportTverResultCsv(document);return;}
       if(action==='confirm-manual-mapping'){const result=confirmTverManualMappings(document);if(!result.ok)showPageNotice(result.code,true,document);return;}
       if(action==='export-coverage' && isTverLocalAcceptanceMode() && tverPageState.run) triggerExceptionDownload(buildTverCoverageCsv(tverPageState.run),{fileName:'tver-field-coverage.csv',document});
+    };
+    if(coveragePanel) coveragePanel.addEventListener('click',handleTverDetailClick);
+    [getElement(document,'tver-detail-modal-body'),getElement(document,'tver-reference-modal-body')].forEach(body=>{
+      if(body) body.addEventListener('click',handleTverDetailClick);
+    });
+    // 20261202_NO001：モーダル開閉（×／底部「閉じる」／背景クリック／ESC）。
+    // 開閉は表示のみで、照合の再実行や結果の再計算は行わない。
+    document.addEventListener('click',event=>{
+      const target=event.target;
+      if(!target||typeof target.closest!=='function') return;
+      const opener=target.closest('[data-tver-modal-open]');
+      if(opener){ if(event.preventDefault) event.preventDefault(); openTverModal(opener.getAttribute('data-tver-modal-open'),document); return; }
+      const closer=target.closest('[data-tver-modal-close]');
+      if(closer){
+        if(event.preventDefault) event.preventDefault();
+        const backdrop=closer.closest('.tver-modal-backdrop');
+        const name=backdrop && backdrop.getAttribute('data-tver-modal');
+        if(name) closeTverModalByName(name,document,true);
+        return;
+      }
+      if(target.classList && target.classList.contains('tver-modal-backdrop')){
+        const name=target.getAttribute('data-tver-modal');
+        if(name) closeTverModalByName(name,document,true);
+      }
+    });
+    document.addEventListener('keydown',event=>{
+      if(!event||event.key!=='Escape') return;
+      if(closeAllTverModals(document) && event.preventDefault) event.preventDefault();
     });
     // 20261123_NO003：未完了ヒントの開閉。hover / focus は CSS、クリック（タップ）はここで切り替える。
     // 表示方法だけの変更で、校正判定・CSV 出力には影響しない。
