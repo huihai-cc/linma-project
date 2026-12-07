@@ -244,6 +244,17 @@
     .qc-mismatch-nav-group-title{flex:1 1 100%;min-width:0}
     .qc-mismatch-nav-group-actions{flex:0 0 auto}
   }
+  /* NO002-FIX2-UI: reserve control width; the trailing field label never determines the layout. */
+  .tver-level-toolbar .qc-unified-nav-floating{box-sizing:border-box;flex:0 1 560px;width:min(560px,100%);justify-content:flex-start}
+  .qc-unified-nav-floating .qc-mismatch-nav-group-title{flex:0 0 auto}
+  .qc-unified-nav-floating .qc-mismatch-nav-group-title .qc-mismatch-nav-count{flex:0 0 4.75rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .qc-unified-nav-floating .qc-mismatch-nav-group-filter{flex:0 0 auto}
+  .qc-unified-nav-floating .qc-nav-mode{box-sizing:border-box;width:5rem;font-variant-numeric:tabular-nums}
+  .qc-unified-nav-floating .qc-nav-mode[data-qc-nav-mode="all"]{width:3.5rem}
+  .qc-unified-nav-floating .qc-mismatch-nav-btn{box-sizing:border-box;width:3rem;white-space:nowrap}
+  .qc-unified-nav-floating .qc-mismatch-nav-btn[data-qc-nav-action="close"]{width:38px}
+  .qc-unified-nav-floating .qc-nav-current-field{flex:1 1 5rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+  @media(max-width:640px){.tver-level-toolbar .qc-unified-nav-floating{flex-basis:100%;width:100%}}
   /* 20261125_NO002 FIX3：Ad Group の親グループ見出し（役割・件数・異常・折り畳み）。 */
   tr.tver-hgroup-row th{background:#e3ebf2;color:#1b3a4b;font-weight:700;text-align:left;white-space:normal}
   .tver-hgroup-toggle{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:6px;padding:0;border:1px solid #90a4ae;border-radius:4px;background:#fff;color:#1b3a4b;font-size:12px;font-weight:700;line-height:1;cursor:pointer;vertical-align:middle}
@@ -6314,6 +6325,7 @@
     let floatingElement=null;
     let floatingLabel=null;
     let floatingCount=null;
+    let floatingField=null;
     let floatingModeButtons=null;
     const scopeKey=scope=>scope===undefined||scope===null||String(scope)===''?'__all__':String(scope);
     function readScope(element){
@@ -6369,6 +6381,7 @@
         if(floatingElement.setAttribute) floatingElement.setAttribute('data-qc-nav-severity','none');
       }
       if(floatingCount) floatingCount.textContent='';
+      if(floatingField){floatingField.textContent='';floatingField.removeAttribute('title');}
     }
     function ensureFloating(){
       const host=root&&typeof root.querySelector==='function' ? root.querySelector('.tver-level-toolbar') : null;
@@ -6376,6 +6389,7 @@
       floatingElement=null;
       floatingCount=null;
       floatingLabel=null;
+      floatingField=null;
       if(!documentRef||typeof documentRef.createElement!=='function') return null;
       const panel=documentRef.createElement('div');
       if(!panel||typeof panel.setAttribute!=='function'||typeof panel.appendChild!=='function'||typeof panel.addEventListener!=='function') return null;
@@ -6452,6 +6466,12 @@
       actionGroup.appendChild(next);
       actionGroup.appendChild(close);
       panel.appendChild(actionGroup);
+      if(unified){
+        const field=documentRef.createElement('span');
+        field.setAttribute('class','qc-nav-current-field');
+        panel.appendChild(field);
+        floatingField=field;
+      }
       if(!host||typeof host.appendChild!=='function') return null;
       host.appendChild(panel);
       panel.hidden=true;
@@ -6493,10 +6513,14 @@
       }
       if(floatingCount){
         // 20261125_NO001 FIX2：層名はタブで示されるため、定位表示は「順序 / 総数｜項目名」に限定する。
-        const countText=`${position+1} / ${targets.length}`+(fieldLabel ? '｜'+fieldLabel : '');
+        const countText=`${position+1} / ${targets.length}`+(!unified && fieldLabel ? '｜'+fieldLabel : '');
         floatingCount.textContent=countText;
         // 幅が足りない時はフィールド名を省略表示にし、全名は title で確認できるようにする。
         if(floatingCount.setAttribute) floatingCount.setAttribute('title',countText);
+      }
+      if(floatingField){
+        floatingField.textContent=fieldLabel;
+        floatingField.setAttribute('title',fieldLabel);
       }
       if(unified && floatingModeButtons){
         const counts={ mismatch:countByStatus('mismatch',activeScope), review:countByStatus('review',activeScope) };
