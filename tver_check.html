@@ -4259,25 +4259,46 @@
     });
     return { groups:[...new Set(groups)], tokens, unresolved };
   }
+  // NO002-FIX1：放送局「除外」指定の期待集合は「適用される全 media ID − 明確に除外された放送局 ID」の
+  // 完全補集である。除外局が CSV に存在しないことだけでは一致にしない（旧 NO031/NO005 の存在性判定を廃止）。
+  // NNN チャンネルは別分類のまま補集へ全面包含する（除外局に指定されない限り必ず必要）。
+  function tverMediaExclusionExpectedIds(excludedGroups){
+    const excluded=new Set(excludedGroups || []);
+    return tverSortIdsForDisplay((TVER_ID_DICTIONARIES.media || [])
+      .filter(entry => String(entry.group || '').trim() && !excluded.has(entry.group))
+      .map(entry => entry.id));
+  }
   function evaluateTverMediaExclusionEvidence(excludedGroups, csvValue, csvEvidenceState){
     const excludedGroupsList=[...new Set(excludedGroups || [])];
     const excluded=new Set(excludedGroupsList);
-    const ids=parseTverIdSet(csvValue).ids;
     const unknownExcludedGroups=excludedGroupsList.filter(group => !tverMediaIdsForGroups([group]).length);
-    if(unknownExcludedGroups.length) return { status:'需确认', reason:'MEDIA_EXCLUDED_GROUP_UNKNOWN', detailIds:[], violatedGroups:[], violatedIds:[], unknownExcludedGroups };
+    const base={ hitGroups:[], missingGroups:[], extraGroups:[], hitCounts:{}, violatedGroups:[], violatedIds:[], excludedViolationIds:[], unknownIds:[], unknownExcludedGroups };
+    // 除外局そのものが辞書で解決できない場合は期待集合を作らない（推測しない）。
+    if(unknownExcludedGroups.length) return { ...base, status:'需确认', reason:'MEDIA_EXCLUDED_GROUP_UNKNOWN', detailIds:[], expectedIds:[], actualIds:[], missingIds:[], extraIds:[] };
+    const expectedIds=tverMediaExclusionExpectedIds(excludedGroupsList);
+    if(!expectedIds.length) return { ...base, status:'需确认', reason:'MEDIA_EXCLUSION_EXPECTATION_UNAVAILABLE', detailIds:[], expectedIds:[], actualIds:[], missingIds:[], extraIds:[] };
+    const expectedSet=new Set(expectedIds);
     // NO005：Schema 不支持・セル来源未取得は値の有無にかかわらず要確認（明示空白とは区別）。
-    if(csvEvidenceState!=='available') return { status:'需确认', reason:'CSV_MEDIA_ID_NOT_PROVIDED', detailIds:[], violatedGroups:[], violatedIds:[] };
-    // 明示的な空白は「除外対象を1件も選択していない」ため除外条件成立（一致）。
-    if(!ids.length) return { status:'一致', reason:null, detailIds:[], violatedGroups:[], violatedIds:[] };
+    if(csvEvidenceState!=='available') return { ...base, status:'需确认', reason:'CSV_MEDIA_ID_NOT_PROVIDED', detailIds:[], expectedIds, actualIds:[], missingIds:[], extraIds:[] };
+    const ids=parseTverIdSet(csvValue).ids;
+    const actualIds=tverSortIdsForDisplay(ids);
+    const actualSet=new Set(ids);
     const dictionary=new Map((TVER_ID_DICTIONARIES.media || []).map(entry => [entry.id, entry]));
-    const unknown=ids.filter(id => !dictionary.has(id));
-    if(unknown.length) return { status:'需确认', reason:'MEDIA_ID_NOT_IN_DICTIONARY', detailIds:unknown };
-    const unclassified=ids.filter(id => !String(dictionary.get(id).group || '').trim());
-    if(unclassified.length) return { status:'需确认', reason:'MEDIA_GROUP_UNCLASSIFIED', detailIds:unclassified };
-    const violatedIds=ids.filter(id => excluded.has(dictionary.get(id).group));
+    const unknownIds=tverSortIdsForDisplay(ids.filter(id => !dictionary.has(id)));
+    const unclassifiedIds=tverSortIdsForDisplay(ids.filter(id => dictionary.has(id) && !String(dictionary.get(id).group || '').trim()));
+    // 明示的な空白は「除外局以外を1件も選択していない」ため、期待集合が非空なら不足として不一致になる。
+    const missingIds=tverSortIdsForDisplay(expectedIds.filter(id => !actualSet.has(id)));
+    const violatedIds=tverSortIdsForDisplay(ids.filter(id => dictionary.has(id) && excluded.has(dictionary.get(id).group)));
+    const extraIds=tverSortIdsForDisplay(ids.filter(id => dictionary.has(id) && !expectedSet.has(id) && !excluded.has(dictionary.get(id).group)));
     const violatedGroups=excludedGroupsList.filter(group => violatedIds.some(id => dictionary.get(id).group===group));
-    if(violatedGroups.length) return { status:'不一致', reason:'MEDIA_EXCLUSION_VIOLATED', detailIds:violatedIds, violatedGroups, violatedIds };
-    return { status:'一致', reason:null, detailIds:[], violatedGroups:[], violatedIds:[] };
+    // 確定した不足・除外違反は、未知 ID が同時に存在しても要確認へ降格させない（不一致を隠さない）。
+    if(missingIds.length || violatedIds.length || extraIds.length){
+      // 除外局 ID の混入は従来どおり MEDIA_EXCLUSION_VIOLATED を診断コードとして残す（表示は差分 ID）。
+      return { ...base, status:'不一致', reason:violatedIds.length ? 'MEDIA_EXCLUSION_VIOLATED' : null, detailIds:[], expectedIds, actualIds, missingIds, extraIds, violatedIds, excludedViolationIds:violatedIds, violatedGroups, unknownIds };
+    }
+    if(unknownIds.length) return { ...base, status:'需确认', reason:'MEDIA_ID_NOT_IN_DICTIONARY', detailIds:unknownIds, expectedIds, actualIds, missingIds:[], extraIds:[], unknownIds };
+    if(unclassifiedIds.length) return { ...base, status:'需确认', reason:'MEDIA_GROUP_UNCLASSIFIED', detailIds:unclassifiedIds, expectedIds, actualIds, missingIds:[], extraIds:[], unknownIds:[] };
+    return { ...base, status:'一致', reason:null, detailIds:[], expectedIds, actualIds, missingIds:[], extraIds, unknownIds:[] };
   }
 
   // NO030：subgenre の「指定／除外」マーカーだけを厳密に 1 つへ解決する。
@@ -7709,9 +7730,10 @@
       sources.push(...segmentEvidence);
       const segmentId=String(dmp.dmpSegmentId || '');
       if(!segmentId || !segmentEvidence.some(source=>String(source.rawValue || '').trim()===segmentId)) return result(null,'DMP Segment IDのSetting来源未确认');
-      // NO031：ターゲティング名が空欄（NO のみ有効）の場合、名称に DMP を要求しない。
-      // 明示的なターゲティング名がある場合のみ、従来どおり DMP 表記を要求する。
-      if(String(target).trim()!=='' && !/(?:^|_)DMP(?:_|$)/.test(target)) return result(null,'DMPのTargeting名称/消化用区分が未確認');
+      // NO002-FIX1：DMP 設定の存在は「広告グループ名に DMP を含むこと」を意味しない。
+      // 設定表に来源の明確な NO 後ターゲティング名があれば、名称は設定表原文で独立派生する
+      // （DMP の自動付加・自動削除はしない）。DMP 実設定の校正は名称校正とは別フィールドで行う。
+      // DMP Segment 来源確認・DMP-only 名称・消化用区分・DMP 逆向きガードは従来どおり維持する。
     }else if(/(?:^|_)DMP(?:_|$)/.test(target)){
       return result(null,'DMP Targeting名に対応するSetting segment来源が未确认');
     }
@@ -10810,6 +10832,9 @@
     if(safe.idDiff && typeof safe.idDiff==='object'){
       const kind=String(safe.idDiff.kind ?? '');
       return {
+        kind,
+        expectedIds:tverSortIdsForDisplay(safe.idDiff.expectedIds || []),
+        actualIds:tverSortIdsForDisplay(safe.idDiff.actualIds || []),
         missingIds:tverSortIdsForDisplay(safe.idDiff.missingIds || []),
         extraIds:tverSortIdsForDisplay(safe.idDiff.extraIds || []),
         violatedIds:tverSortIdsForDisplay(safe.idDiff.violatedIds || []),
@@ -10854,6 +10879,23 @@
     const extraIds=diff.allowExtraIds ? (diff.extraIds || []) : [];
     const violatedIds=diff.violatedIds || [];
     const lines=[];
+    // NO002-FIX1：放送局「除外」= 完全補集比較の分岐だけ、不足 ID と対応媒体名・期待/実測 ID 数を出す。
+    // 放送局名指定・数字指定・ローカル局の既存表示（ID のみ）は変更しない。
+    if(String(diff.kind || '')==='media_exclusion'){
+      const label=id => {
+        const entry=(TVER_ID_DICTIONARIES.media || []).find(item => item.id===String(id));
+        const name=entry ? String(entry.name || '').trim() : '';
+        return name ? String(id)+'（'+name+'）' : String(id);
+      };
+      const withNames=missingIds.length+violatedIds.length<=10;
+      if(violatedIds.length) lines.push('除外対象のID「'+(withNames ? violatedIds.map(label) : violatedIds).join('、')+'」がダウンロードデータに含まれています。');
+      if(missingIds.length) lines.push('不足ID：'+(withNames ? missingIds.map(label) : missingIds).join('、'));
+      if(extraIds.length) lines.push('余分なID：'+(withNames ? extraIds.map(label) : extraIds).join('、'));
+      if(Array.isArray(diff.expectedIds) && Array.isArray(diff.actualIds)){
+        lines.push('期待ID数：'+diff.expectedIds.length+'、ダウンロードデータID数：'+diff.actualIds.length);
+      }
+      return { missingIds, extraIds, violatedIds, lines, text:lines.join('\n') };
+    }
     if(violatedIds.length) lines.push('除外対象のID「'+violatedIds.join('、')+'」がダウンロードデータに含まれています。');
     if(missingIds.length && extraIds.length){
       lines.push('不足ID：'+missingIds.join('、'));
