@@ -80,7 +80,7 @@
     {
       "path": "index.html",
       "source": "workspace",
-      "sha256": "67af0d147bdedf43b9a83cfab22e02124d4a77a4ac717da2dc3593106efa2256"
+      "sha256": "29180587946bb4fba4a121139effb87f5365f50eddc9eb4131ad80503a2cc5b2"
     },
     {
       "path": "jszip.min.js",
@@ -221,6 +221,26 @@
       "path": "favicon.ico",
       "source": "workspace",
       "sha256": "1e9cd31f27920b5b18b056f4383dbf3d269bf2506180e33a31cc445726131cad"
+    },
+    {
+      "path": "request_management.html",
+      "source": "workspace",
+      "sha256": "85d722c7a35fff3d91985a53f445db790f98f2bb28cbe9abc90dc3b95e958d1b"
+    },
+    {
+      "path": "request_mgmt.js",
+      "source": "workspace",
+      "sha256": "8f50619d930f1d8a500e56ef8e2f115589447d2baf1c3d9346d264d093ae2e80"
+    },
+    {
+      "path": "request_mgmt.css",
+      "source": "workspace",
+      "sha256": "71b8a9f3cf40ba092eb482f09a4eb8c0a886e2b0f06175ff5e68ecd1a68a6293"
+    },
+    {
+      "path": "request_mgmt_seed_notes.js",
+      "source": "workspace",
+      "sha256": "637824b0081473568fe3eab5499f8049c0229d9bda5b125c455a0ab0bf48f8c2"
     }
   ]
 }

@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>更新・需求管理｜惠海 QC ポータル</title>
+<link rel="stylesheet" href="qc-ui.css">
+<link rel="stylesheet" href="request_mgmt.css">
+<script src="qc-auth.js"></script>
+<script src="tool_logos.js"></script>
+<script src="qc-header.js"></script>
+<!-- NO002 P0-01：真实 GAS URL 部署时在此设置（与门户 qc-auth.js 的 GAS_URL 同模式；留空 = DEMO 模式）。
+     禁止通过 localStorage 配置 GAS URL；此值只能为部署时写死的 GAS Web App 地址。 -->
+<!-- NO003-D：部署时把 gasUrl 改为**正式** GAS Web App URL（留空 = DEMO 模式）。
+     禁止写入预览/测试部署 ID；禁止用 localStorage 覆盖。 -->
+<script>window.RM_PAGE_CONFIG = { gasUrl: "https://script.google.com/macros/s/AKfycbwVNvnEcihm37MvO6Ktl4w_6lWRzddmRFtdD-KmJKo7x4b4sMbewrMCQpnE6iXB38gt/exec" };</script>
+<script src="request_mgmt_seed_notes.js"></script>
+<script src="request_mgmt.js"></script>
+</head>
+<body class="rm-page">
+<div id="qcHeaderMount"></div>
+
+<main class="rm-main" id="rmMain">
+
+  <!-- ===== 运行模式横幅（DEMO / GAS） ===== -->
+  <div class="rm-mode-banner" id="rmModeBanner">
+    <span class="rm-mode-tag" id="rmModeTag">DEMO</span>
+    <span class="rm-mode-text" id="rmModeText">模拟数据模式：所有数据仅存于本机浏览器 localStorage，不连接 GAS / Sheet / Box / Teams。</span>
+  </div>
+
+  <!-- ===== GAS 模式错误横幅（P0-01：网络/鉴权失败 → 停止真实读写，不回落 DEMO） ===== -->
+  <div class="rm-error-banner" id="rmGasErrorBanner" hidden>
+    <span class="rm-error-tag">STOP</span>
+    <span id="rmGasErrorText">GAS 不可达。</span>
+  </div>
+
+  <!-- ===== 顶部统计（P1-01：含未完了合计；不随筛选变化） ===== -->
+  <section class="rm-stats" id="rmStats" aria-label="需求处理统计（点击可筛选）">
+    <button type="button" class="rm-stat" id="stat-open" data-bucket="open" title="业务未关档合计（需要推进 + 上线待归档；= 未完了口径）">
+      <span class="rm-stat-num">0</span><span class="rm-stat-label">未完了合计</span></button>
+    <button type="button" class="rm-stat" id="stat-pending" data-stat="PENDING" title="只看待受理">
+      <span class="rm-stat-num">0</span><span class="rm-stat-label">待受理</span></button>
+    <button type="button" class="rm-stat" id="stat-info" data-stat="NEED_INFO" title="只看需要补充">
+      <span class="rm-stat-num">0</span><span class="rm-stat-label">需要补充</span></button>
+    <button type="button" class="rm-stat" id="stat-accepted" data-stat="ACCEPTED" title="只看等待开发">
+      <span class="rm-stat-num">0</span><span class="rm-stat-label">等待开发</span></button>
+    <button type="button" class="rm-stat" id="stat-developing" data-stat="DEVELOPING" title="只看开发处理中">
+      <span class="rm-stat-num">0</span><span class="rm-stat-label">开发处理中</span></button>
+    <button type="button" class="rm-stat" id="stat-verifying" data-stat="VERIFYING" title="只看现场验证">
+      <span class="rm-stat-num">0</span><span class="rm-stat-label">现场验证</span></button>
+    <button type="button" class="rm-stat" id="stat-released" data-bucket="released" title="只看正式上线（上线待归档）">
+      <span class="rm-stat-num">0</span><span class="rm-stat-label">上线待归档</span></button>
+    <button type="button" class="rm-stat rm-stat-done" id="stat-done" data-stat="DONE" title="只看本月实际完成的记录">
+      <span class="rm-stat-num">0</span><span class="rm-stat-label">本月完了</span></button>
+  </section>
+
+  <!-- ===== 工具条：Tabs + 新建申请 ===== -->
+  <div class="rm-toolbar">
+    <nav class="rm-tabs" id="rmTabs" role="tablist" aria-label="功能分区">
+      <button type="button" class="rm-tab is-active" data-tab="list" role="tab">需求一览<span class="rm-tab-badge" id="tabBadgeList" hidden>0</span></button>
+      <button type="button" class="rm-tab" data-tab="mine" role="tab">我的申请<span class="rm-tab-badge" id="tabBadgeMine" hidden>0</span></button>
+      <button type="button" class="rm-tab" data-tab="history" role="tab">历史需求<span class="rm-tab-badge" id="tabBadgeHistory" hidden>0</span></button>
+      <button type="button" class="rm-tab" data-tab="notes" role="tab">更新公告</button>
+      <button type="button" class="rm-tab" data-tab="admin" id="rmTabAdmin" role="tab" hidden>管理中心</button>
+    </nav>
+    <div class="rm-toolbar-actions">
+      <button type="button" class="rm-btn rm-btn-primary" id="rmNewRequestBtn">＋ 新需求申请</button>
+    </div>
+  </div>
+
+  <!-- ===== 筛选栏 ===== -->
+  <section class="rm-filter" id="rmFilter" aria-label="筛选条件">
+    <label class="rm-f rm-f-kw">
+      <span class="rm-f-icon" aria-hidden="true">🔍</span>
+      <input type="search" id="fKeyword" class="rm-input rm-filter-kw" placeholder="搜索：标题 / 编号 / 申请人" aria-label="关键词筛选">
+    </label>
+    <label class="rm-f"><span class="rm-f-label">课室</span>
+      <select id="fDept" class="rm-select" aria-label="课室筛选"><option value="">全部</option></select></label>
+    <label class="rm-f"><span class="rm-f-label">工具</span>
+      <select id="fTool" class="rm-select" aria-label="工具筛选"><option value="">全部</option></select></label>
+    <label class="rm-f"><span class="rm-f-label">类型</span>
+      <select id="fType" class="rm-select" aria-label="申请类型筛选"><option value="">全部</option></select></label>
+    <label class="rm-f"><span class="rm-f-label">状态</span>
+      <select id="fStatus" class="rm-select" aria-label="状态筛选"><option value="">全部</option></select></label>
+    <label class="rm-f rm-f-chk" title="需求一览默认只显示未完了；勾选后包含已完了 / 不受理">
+      <input type="checkbox" id="fIncludeClosed"><span class="rm-f-label">含已完了</span></label>
+    <button type="button" class="rm-btn rm-btn-ghost" id="fReset" disabled>清除</button>
+    <span class="rm-filter-count" id="fCount">共 0 件</span>
+  </section>
+
+  <!-- ===== 内容区 ===== -->
+  <section class="rm-content" id="rmContent">
+    <div class="rm-list" id="rmListView"></div>
+    <div class="rm-empty" id="rmEmpty" hidden>
+      <div class="rm-empty-ico" aria-hidden="true">🗂</div>
+      <div class="rm-empty-title" id="rmEmptyTitle">没有符合条件的记录</div>
+      <div class="rm-empty-text" id="rmEmptyText">可调整筛选条件，或提交一份新需求申请。</div>
+      <div class="rm-empty-actions">
+        <button type="button" class="rm-btn rm-btn-sm" id="rmEmptyReset">清除筛选</button>
+        <button type="button" class="rm-btn rm-btn-sm rm-btn-primary" id="rmEmptyNew">＋ 新需求申请</button>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<!-- ===== 新需求申请 Modal ===== -->
+<div class="rm-overlay" id="rmNewOverlay" hidden>
+  <div class="rm-modal rm-modal-form" role="dialog" aria-modal="true" aria-labelledby="rmNewTitle">
+    <div class="rm-modal-head"><span id="rmNewTitle">新需求申请</span>
+      <button type="button" class="rm-modal-x" data-close="rmNewOverlay" aria-label="关闭">✕</button></div>
+    <div class="rm-modal-body">
+      <form id="rmNewForm" novalidate>
+        <div class="rm-form-grid">
+          <label class="rm-field"><span class="rm-field-label">课室（＝所选工具的归属课室）<em>*</em></span>
+            <select id="nDept" class="rm-select" required></select>
+            <span class="rm-field-hint">默认「共通」。切换后，下面的工具只显示该课室的工具。</span></label>
+          <label class="rm-field"><span class="rm-field-label">对应工具 <em>*</em></span>
+            <select id="nTool" class="rm-select" required></select>
+            <span class="rm-field-hint" id="nToolHint"></span></label>
+          <label class="rm-field"><span class="rm-field-label">申请类型 <em>*</em></span>
+            <select id="nType" class="rm-select" required></select></label>
+          <label class="rm-field"><span class="rm-field-label">紧急度（选填）</span>
+            <select id="nUrgency" class="rm-select"></select></label>
+          <label class="rm-field"><span class="rm-field-label">希望完成日（选填）</span>
+            <input type="date" id="nDue" class="rm-input"></label>
+          <label class="rm-field"><span class="rm-field-label">纳品链接（选填，https://…）</span>
+            <input type="url" id="nDeliverable" class="rm-input" maxlength="500" placeholder="https://（Box 等）"></label>
+        </div>
+        <label class="rm-field"><span class="rm-field-label">需求标题 <em>*</em>（请勿记载客户名・案件番号等敏感信息）</span>
+          <input type="text" id="nTitle" class="rm-input" maxlength="100" placeholder="一句话概括需求" required></label>
+        <label class="rm-field"><span class="rm-field-label">当前问题 <em>*</em></span>
+          <textarea id="nProblem" class="rm-input" rows="4" maxlength="2000" placeholder="现状、发生条件、影响范围…" required></textarea></label>
+        <label class="rm-field"><span class="rm-field-label">期望改善方式 <em>*</em></span>
+          <textarea id="nImprove" class="rm-input" rows="4" maxlength="2000" placeholder="期望的改善方向或期望结果…" required></textarea></label>
+        <details class="rm-form-note" id="rmFormNote">
+          <summary>提交说明（点击展开）</summary>
+          <div class="rm-form-note-body">
+            课室＝所选工具的归属课室；工具清单按课室联动（新工具开发时仅可选「その他」）。<br>
+            申请人 / 申请时间由服务端会话取得；受理负责人为系统统一负责人（姓名取自 users 表登记）。<br>
+            
+          提交失败（网络异常）时将复用同一幂等键重试，不会产生重复需求：<span class="rm-reqid" id="nIdemKey"></span><br>
+            
+          附件可在提交后于需求详情中登记（BOX_LINK_MODE：登记经批准的 Box 文件 / 文件夹链接）。
+          </div>
+        </details>
+        <div class="rm-form-actions">
+          <button type="button" class="rm-btn rm-btn-ghost" data-close="rmNewOverlay">取消</button>
+          <button type="submit" class="rm-btn rm-btn-primary" id="rmNewSubmit">提交申请</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 需求详情 Modal ===== -->
+<div class="rm-overlay" id="rmDetailOverlay" hidden>
+  <div class="rm-modal rm-modal-detail" role="dialog" aria-modal="true" aria-labelledby="rmDetailTitle">
+    <div class="rm-modal-head"><span id="rmDetailTitle">需求详情</span>
+      <button type="button" class="rm-modal-x" data-close="rmDetailOverlay" aria-label="关闭">✕</button></div>
+    <div class="rm-modal-body" id="rmDetailBody"></div>
+  </div>
+</div>
+
+<!-- ===== 附件登记 Modal（BOX_LINK_MODE） ===== -->
+<div class="rm-overlay" id="rmAttachOverlay" hidden>
+  <div class="rm-modal rm-modal-form" role="dialog" aria-modal="true" aria-labelledby="rmAttachTitle">
+    <div class="rm-modal-head"><span id="rmAttachTitle">附件登记（BOX_LINK_MODE）</span>
+      <button type="button" class="rm-modal-x" data-close="rmAttachOverlay" aria-label="关闭">✕</button></div>
+    <div class="rm-modal-body">
+      <form id="rmAttachForm" novalidate>
+        <div class="rm-form-note">现场人员请先在公司 Box 上传资料，再在此登记<b>经批准的文件 / 文件夹链接</b>。本系统不改变 Box 原有访问权限；未确认 Box 上传结果时仅显示「已登记链接／待确认」。</div>
+        <label class="rm-field"><span class="rm-field-label">Box 链接（https，仅允许 box.com 官方域名与标准端口）<em>*</em></span>
+          <input type="url" id="aUrl" class="rm-input" placeholder="https://app.box.com/s/… 或 https://…ent.box.com/f/…" required></label>
+        <div class="rm-field two">
+          <label class="rm-field"><span class="rm-field-label">原文件名（允许记录时）</span>
+            <input type="text" id="aName" class="rm-input" maxlength="120"></label>
+          <label class="rm-field"><span class="rm-field-label">容量（可取得时，选填）</span>
+            <input type="text" id="aSize" class="rm-input" maxlength="30" placeholder="例：2.4 MB"></label>
+        </div>
+        <label class="rm-field"><span class="rm-field-label">说明（选填）</span>
+          <input type="text" id="aNote" class="rm-input" maxlength="200"></label>
+        <div class="rm-form-actions">
+          <button type="button" class="rm-btn rm-btn-ghost" data-close="rmAttachOverlay">取消</button>
+          <button type="submit" class="rm-btn rm-btn-primary">登记附件</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 补充说明 Modal ===== -->
+<div class="rm-overlay" id="rmCommentOverlay" hidden>
+  <div class="rm-modal rm-modal-form" role="dialog" aria-modal="true" aria-labelledby="rmCommentTitle">
+    <div class="rm-modal-head"><span id="rmCommentTitle">补充说明 / 追加资料</span>
+      <button type="button" class="rm-modal-x" data-close="rmCommentOverlay" aria-label="关闭">✕</button></div>
+    <div class="rm-modal-body">
+      <form id="rmCommentForm" novalidate>
+        <label class="rm-field"><span class="rm-field-label">补充内容 <em>*</em></span>
+          <textarea id="cBody" class="rm-input" rows="5" maxlength="2000" placeholder="补充说明、追加资料说明…（追加的 Box 资料请在提交后于附件区登记）" required></textarea></label>
+        <div class="rm-form-actions">
+          <button type="button" class="rm-btn rm-btn-ghost" data-close="rmCommentOverlay">取消</button>
+          <button type="submit" class="rm-btn rm-btn-primary">提交补充</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 管理员操作 Modal ===== -->
+<div class="rm-overlay" id="rmAdminOverlay" hidden>
+  <div class="rm-modal rm-modal-form" role="dialog" aria-modal="true" aria-labelledby="rmAdminTitle">
+    <div class="rm-modal-head"><span id="rmAdminTitle">管理员操作</span>
+      <button type="button" class="rm-modal-x" data-close="rmAdminOverlay" aria-label="关闭">✕</button></div>
+    <div class="rm-modal-body"><form id="rmAdminForm" novalidate>
+      <div id="rmAdminFields"></div>
+      <label class="rm-field"><span class="rm-field-label">操作理由 / 备注（状态变更必填）</span>
+        <textarea id="admReason" class="rm-input" rows="3" maxlength="1000"></textarea></label>
+      <div class="rm-form-actions">
+        <button type="button" class="rm-btn rm-btn-ghost" data-close="rmAdminOverlay">取消</button>
+        <button type="submit" class="rm-btn rm-btn-primary" id="admSubmit">执行</button>
+      </div>
+    </form></div>
+  </div>
+</div>
+
+<!-- ===== 更新公告 Modal（管理员） ===== -->
+<div class="rm-overlay" id="rmNoteOverlay" hidden>
+  <div class="rm-modal rm-modal-form" role="dialog" aria-modal="true" aria-labelledby="rmNoteTitle">
+    <div class="rm-modal-head"><span id="rmNoteTitle">发布更新公告</span>
+      <button type="button" class="rm-modal-x" data-close="rmNoteOverlay" aria-label="关闭">✕</button></div>
+    <div class="rm-modal-body">
+      <form id="rmNoteForm" novalidate>
+        <div class="rm-form-grid">
+          <label class="rm-field"><span class="rm-field-label">对应工具 <em>*</em></span>
+            <select id="pTool" class="rm-select" required></select></label>
+          <label class="rm-field"><span class="rm-field-label">更新类型 <em>*</em></span>
+            <select id="pType" class="rm-select" required>
+              <option value="new">新機能</option><option value="improve">改善</option>
+              <option value="fix">修正</option><option value="add">機能追加</option>
+            </select></label>
+          <label class="rm-field"><span class="rm-field-label">版本信息（选填）</span>
+            <input type="text" id="pVersion" class="rm-input" maxlength="40"></label>
+          <label class="rm-field"><span class="rm-field-label">关联需求编号（选填）</span>
+            <input type="text" id="pReqId" class="rm-input" maxlength="24" placeholder="REQ-YYYYMMDD-NNN"></label>
+        </div>
+        <label class="rm-field"><span class="rm-field-label">更新摘要 <em>*</em>（禁止包含未审核的客户信息 / 测试资料）</span>
+          <textarea id="pSummary" class="rm-input" rows="5" maxlength="1500" placeholder="对外发布的更新内容摘要" required></textarea></label>
+        <div class="rm-form-actions">
+          <button type="button" class="rm-btn rm-btn-ghost" data-close="rmNoteOverlay">取消</button>
+          <button type="submit" class="rm-btn rm-btn-primary">发布公告</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ===== GAS 真实模式登录 Modal（P0-01 v3：INDEPENDENT=邮箱验证码；SHARED_SECRET=门户会话复用）
+     本模块不保存、不校验任何口令；INDEPENDENT 模式通过邮件 6 位验证码登录。 ===== -->
+<div class="rm-overlay" id="rmLoginOverlay" hidden>
+  <div class="rm-modal rm-modal-form" role="dialog" aria-modal="true" aria-labelledby="rmLoginTitle">
+    <div class="rm-modal-head"><span id="rmLoginTitle">模块登录（服务端验证）</span>
+      <button type="button" class="rm-modal-x" data-close="rmLoginOverlay" aria-label="关闭">✕</button></div>
+    <div class="rm-modal-body">
+      <form id="rmLoginForm" novalidate>
+        <div class="rm-form-note" id="glModeHint">请输入模块账号邮箱，点击「发送验证码」，输入邮件中的 6 位验证码登录（10 分钟内有效）。</div>
+        <div id="rmLoginMsg" class="rm-login-msg" role="alert"></div>
+        <label class="rm-field"><span class="rm-field-label">邮箱 <em>*</em></span>
+          <input type="email" id="glEmail" class="rm-input" autocomplete="username" required></label>
+        <div class="rm-field" id="glCodeRow">
+          <span class="rm-field-label">验证码 <em>*</em></span>
+          <div style="display:flex;gap:8px">
+            <input type="text" id="glCode" class="rm-input" maxlength="6" inputmode="numeric" autocomplete="one-time-code" style="flex:1" placeholder="邮件中的 6 位数字">
+            <button type="button" class="rm-btn" id="glSendCode">发送验证码</button>
+          </div>
+        </div>
+        <div class="rm-form-actions">
+          <button type="submit" class="rm-btn rm-btn-primary" id="glSubmit">登录</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+// ==================== 页面级初始化（标准接入模板） ====================
+(function(){
+  // fail-closed 认证判定：认证模块未加载 / 异常 / 无有效会话 → 覆盖页面内容
+  var user = null;
+  var authModuleLoaded = (typeof guardPage === 'function');
+  if (authModuleLoaded) {
+    try { user = guardPage() || null; } catch(e) { user = null; }
+  }
+  window.__RM_AUTH_OK = !!user;
+  var cfg = { target:'#qcHeaderMount', title:'更新・需求管理', iconId:'request_mgmt',
+    note:'各課室の改善依頼・BUG・新規ツール申請と処理進捗の管理', user:user,
+    logo:'assets/brand/huihai-logo.png', homeHref:'index.html' };
+  var ok = (typeof QCHeader !== 'undefined') && QCHeader.mount && QCHeader.mount(cfg);
+  if (!ok && globalThis.console) console.warn('[RM] QCHeader mount failed');
+  // DEMO 模式无登录态也可本地预览；GAS 模式由服务端 rmSession 决定身份
+  window.RM && window.RM.init && window.RM.init(user, authModuleLoaded);
+})();
+</script>
+
+
+</body>
+
+</html>
