@@ -225,17 +225,17 @@
     {
       "path": "request_management.html",
       "source": "workspace",
-      "sha256": "85d722c7a35fff3d91985a53f445db790f98f2bb28cbe9abc90dc3b95e958d1b"
+      "sha256": "c0b517eb386d75047f114e636d0f533b3020c068be248e4816ae414ae1ce8b9a"
     },
     {
       "path": "request_mgmt.js",
       "source": "workspace",
-      "sha256": "8f50619d930f1d8a500e56ef8e2f115589447d2baf1c3d9346d264d093ae2e80"
+      "sha256": "8329f9faca3a8ff6a37764d46c006f045949c7c31d52f0e4018aaed92f602e6e"
     },
     {
       "path": "request_mgmt.css",
       "source": "workspace",
-      "sha256": "71b8a9f3cf40ba092eb482f09a4eb8c0a886e2b0f06175ff5e68ecd1a68a6293"
+      "sha256": "40464699d40b1c3b2857cfcd6c5fb5be9ab5c3ae7789813636ddc70b06f88b27"
     },
     {
       "path": "request_mgmt_seed_notes.js",

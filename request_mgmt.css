@@ -562,3 +562,85 @@ table.rm-table thead th{
 /* 4) 详情分区内的按钮行间距（details 化后不再依赖原有 margin） */
 .rm-d-sec-body .rm-admin-actions{ margin-top:10px; }
 .rm-d-sec-body > .rm-admin-actions:first-child{ margin-top:0; }
+
+
+/* ============================================================
+   NO006-FINAL R2：列表内状態変更 + 日次進捗管理
+   ============================================================ */
+/* ---- 列表内ステータス下拉（管理者のみ表示） ---- */
+.rm-td-status .rm-status-select{
+  display:inline-block; height:24px; padding:0 4px 0 8px; border-radius:999px;
+  font-family:inherit; font-size:12.5px; font-weight:700; cursor:pointer;
+  border:1px solid #cbd5e1; background-color:#fff; color:#334155;
+  max-width:11.5em; text-overflow:ellipsis;
+}
+.rm-td-status .rm-status-select::before{ content:none; }
+.rm-td-status .rm-status-select:hover{ border-color:#0f7a66; }
+.rm-td-status .rm-status-select:focus-visible{ outline:2px solid #0f7a66; outline-offset:1px; }
+.rm-td-status .rm-status-select[disabled]{ opacity:.62; cursor:progress; }
+.rm-row-save{ display:block; font-size:11px; color:#0f7a66; margin-top:2px; white-space:nowrap; }
+.rm-row-save[hidden]{ display:none; }
+tr.is-row-saving{ background:#f0fdfa !important; }
+.rm-status-msg{ font-size:13px; color:#b91c1c; min-height:1.2em; margin:6px 0; }
+.rm-status-msg.is-err{ color:#b91c1c; }
+
+/* ---- 日次進捗管理（詳細） ---- */
+.rm-prog-head{ margin-bottom:12px; }
+.rm-prog-kv{ margin-top:6px; }
+.rm-prog-h{ font-size:15px; font-weight:700; color:#0f172a; margin:0 0 8px; }
+.rm-prog-add{
+  background:#fff; border:1px solid #dbe3ec; border-radius:10px;
+  padding:12px 14px; margin:10px 0 14px;
+}
+.rm-prog-add .rm-field{ margin-bottom:8px; }
+.rm-prog-form-row{ display:flex; gap:12px; flex-wrap:wrap; align-items:flex-start; }
+.rm-prog-form-row > .rm-field{ flex:1 1 240px; }
+.rm-prog-recorder{
+  flex:1 1 200px; display:flex; flex-direction:column; gap:2px;
+  background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:7px 10px;
+}
+.rm-prog-recorder b{ font-size:14px; color:#0f172a; }
+.rm-prog-note{ font-size:11px; color:#64748b; }
+.rm-prog-msg{ font-size:13px; color:#475569; margin-right:auto; }
+.rm-prog-msg.is-ok{ color:#0f7a66; font-weight:600; }
+.rm-prog-msg.is-err{ color:#b91c1c; }
+.rm-prog-readonly-note{
+  font-size:13px; color:#475569; background:#f8fafc; border:1px dashed #cbd5e1;
+  border-radius:8px; padding:8px 12px; margin:10px 0 14px;
+}
+.rm-prog-history-wrap{
+  background:#fff; border:1px solid #dbe3ec; border-radius:10px; padding:12px 14px; margin-bottom:14px;
+}
+.rm-prog-day{ margin-bottom:12px; }
+.rm-prog-day:last-child{ margin-bottom:0; }
+.rm-prog-day-head{
+  font-size:13px; font-weight:700; color:#0f172a; letter-spacing:.3px;
+  padding:4px 8px; background:#eef4f8; border-radius:6px; margin-bottom:6px;
+  font-variant-numeric:tabular-nums;
+}
+.rm-prog-item{
+  border-left:3px solid #0f7a66; background:#fbfefd;
+  padding:8px 10px; margin:6px 0 6px 4px; border-radius:0 8px 8px 0;
+}
+.rm-prog-item.is-sys{ border-left-color:#94a3b8; background:#f8fafc; }
+.rm-prog-meta{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:#475569; }
+.rm-prog-tag{
+  font-size:11px; font-weight:700; color:#0f5f51; background:#e0f2ee;
+  border-radius:4px; padding:1px 6px;
+}
+.rm-prog-tag.is-sys{ color:#475569; background:#e2e8f0; }
+.rm-prog-who{ font-weight:600; color:#1e293b; }
+.rm-prog-when{ font-variant-numeric:tabular-nums; }
+.rm-prog-content{ margin-top:4px; font-size:14px; color:#0f172a; line-height:1.55; word-break:break-word; }
+.rm-prog-item.is-sys .rm-prog-content{ font-size:13px; color:#334155; }
+.rm-prog-reason{ color:#64748b; }
+.rm-prog-field{ margin-top:4px; font-size:13px; color:#334155; }
+.rm-prog-fl{
+  display:inline-block; font-size:11px; font-weight:700; color:#92400e;
+  background:#fef3c7; border-radius:4px; padding:1px 5px; margin-right:6px;
+}
+.rm-prog-more{ text-align:center; margin-top:8px; }
+.rm-orig-sec{ margin-top:10px; }
+.rm-orig-placeholder{ padding:8px; }
+.rm-orig-grid{ display:flex; flex-direction:column; gap:10px; }
+.rm-orig-sec-block h4{ margin:0 0 4px; font-size:13px; font-weight:700; color:#334155; }

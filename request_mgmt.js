@@ -383,6 +383,13 @@ var server = (function(){
     return { id:r.id, created_at:r.created_at, dept:r.dept, tool:r.tool, type:r.type,
       public_summary:r.public_summary||'', public_status:publicStatusOf(r), updated_at:r.updated_at };
   }
+  function rowDto(r){
+    return { id:r.id, created_at:r.created_at, dept:r.dept, tool:r.tool, type:r.type,
+      title:r.title, status:r.status, priority:r.priority, applicant_name:r.applicant_name,
+      applicant_email:r.applicant_email, assignee_name:r.assignee_name,
+      completed_at:r.completed_at, rejected_at:r.rejected_at, updated_at:r.updated_at,
+      public_summary:r.public_summary||'', public_status:publicStatusOf(r) };
+  }
   function computeStatsAll(d){
     var month = jstCurrentMonth();
     var c = { open:0, PENDING:0, ACCEPTED:0, DEVELOPING:0, VERIFYING:0, doneMonth:0 };
@@ -472,7 +479,53 @@ var server = (function(){
       logHistory(d, r, 'create', '', 'PENDING', '提交申请');
       idemRecord(d, key, 'create', s, hash, id);
       saveDb(d);
-      return {ok:true, id:id};
+      return {ok:true, id:id, row:rowDto(r)};
+    },
+
+    getProgress:function(id){
+      var d=db(), s=session(); requireSession();
+      var r=d.requests.filter(function(x){return x.id===id;})[0];
+      if(!r) throw fail('NOT_FOUND','需求不存在');
+      var full = !!(s && (isAdminEmail(s.email) || s.email===r.applicant_email));
+      if(!full) return {ok:true, full:false, request:publicRowDto(r), progress:[], events:[]};
+      var progress=[], events=[];
+      d.history.filter(function(h){return h.request_id===id;}).forEach(function(h){
+        if(h.action==='progress'){
+          var obj=null; try{ obj=JSON.parse(h.reason||''); }catch(e){}
+          if(obj && obj.work_date) progress.push({id:h.op_id||'', work_date:obj.work_date, content:obj.content||'', blocker:obj.blocker||'', next:obj.next||'', ts:h.ts, operator_email:h.operator_email, operator_name:h.operator_name});
+        } else {
+          events.push({id:h.op_id||'', ts:h.ts, operator_email:h.operator_email, operator_name:h.operator_name, action:h.action, from_status:h.from_status, to_status:h.to_status, reason:h.reason||''});
+        }
+      });
+      progress.sort(function(a,b){ return String(b.work_date).localeCompare(String(a.work_date)) || String(b.ts).localeCompare(String(a.ts)); });
+      events.sort(function(a,b){ return String(a.ts).localeCompare(String(b.ts)); });
+      var copy={}; Object.keys(r).forEach(function(k){ copy[k]=r[k]; });
+      return {ok:true, full:true, user:{email:s.email, name:s.name, is_admin:isAdminEmail(s.email)}, request:copy, progress:progress, events:events};
+    },
+
+    addProgress:function(requestId, data, clientKey){
+      var d=db(), s=requireRmAdmin();
+      var r=d.requests.filter(function(x){return x.id===requestId;})[0];
+      if(!r) throw fail('NOT_FOUND','需求不存在');
+      data=data||{};
+      var workDate=String(data.work_date||'').trim()||jstTodayYmd();
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) throw fail('FIELD_INVALID','work_date');
+      if(workDate>jstTodayYmd()) throw fail('FIELD_INVALID:work_date_future','未来日の作業日は指定できません');
+      var content=assertText(data.content||'','content',2000).trim();
+      if(!content) throw fail('BAD_REQUEST','content');
+      var blocker=assertText(data.blocker||'','blocker',1000).trim();
+      var next=assertText(data.next||'','next',1000).trim();
+      var key=assertIdemKey(clientKey);
+      var hash=contentHash({op:'progress', email:s.email, request_id:requestId, work_date:workDate, content:content, blocker:blocker, next:next});
+      var ex=idemLookup(d,key,'progress',s,hash);
+      if(ex) return {ok:true, duplicate:true, op_id:ex.op_id, entry:null};
+      var opId='OP-DEMO-'+uid();
+      var entry={id:opId, work_date:workDate, content:content, blocker:blocker, next:next, ts:nowIso(), operator_email:s.email, operator_name:s.name};
+      d.history.push({request_id:requestId, ts:entry.ts, operator_email:s.email, operator_name:s.name, from_status:'', to_status:'', action:'progress', reason:JSON.stringify({v:1, work_date:workDate, content:content, blocker:blocker, next:next}), op_id:opId});
+      r.updated_at=entry.ts;
+      idemRecord(d,key,'progress',s,hash,requestId);
+      saveDb(d);
+      return {ok:true, entry:entry, op_id:opId};
     },
 
     addComment:function(requestId, body, clientKey){
@@ -591,9 +644,10 @@ var server = (function(){
       var hash = contentHash({op:'admin', email:s.email, request_id:requestId, op:op, to:target, reason:reason,
         extra:extraCells});
       var ex = idemLookup(d, key, 'admin', s, hash);
-      if(ex) return {ok:true, duplicate:true, status:target, op_id:ex.op_id};
+      if(ex) return {ok:true, duplicate:true, status:target, op_id:ex.op_id, row:rowDto(r)};
 
       var from = r.status;
+      if(payload.expected_status && String(payload.expected_status)!==String(from)) throw fail('STATE_CONFLICT:'+from,'状態が変更されています');
       r.status = target;
       if(target==='DONE') r.completed_at = nowIso();        /* P1-01 */
       /* P1-③：REJECTED 写入拒绝理由（与 GAS v4 一致） */
@@ -613,7 +667,10 @@ var server = (function(){
       logHistory(d, r, 'transition', from, target, reason);
       idemRecord(d, key, 'admin', s, hash, requestId);
       saveDb(d);
-      return {ok:true, status:target};
+      r.status = target;
+      var payloadOut = {ok:true, status:target, updated_at:r.updated_at, row:rowDto(r)};
+      saveDb(d);
+      return payloadOut;
     },
 
     deleteAttachmentReg:function(attId, method, clientKey){
@@ -1056,7 +1113,9 @@ var gasAdapter = {
   notes: function(token){ return gasCall('rmNotes', {token:token}); },
   publish: function(token, data, key){ return gasCall('rmPublish', Object.assign({token:token}, data, {client_request_id:key||''})); },
   retryNotify: function(token, eventIds, key){ return gasCall('rmRetryNotify', {token:token, event_ids:eventIds||null, client_request_id:key||''}); },
-  configCheck: function(){ return gasCall('rmConfigCheck', {}); }
+  configCheck: function(){ return gasCall('rmConfigCheck', {}); },
+  getProgress: function(token, id){ return gasCall('rmGetProgress', {token:token, request_id:id}); },
+  progressAdd: function(token, id, data, key){ return gasCall('rmProgressAdd', Object.assign({request_id:id}, data||{}, {token:token, client_request_id:key||''})); }
 };
 
 /* ==================== RM.api 门面（DEMO 同步包装为 Promise；GAS 走适配层） ==================== */
@@ -1146,6 +1205,18 @@ var api = {
     if(state.backend==='GAS') return gasAdapter.retryNotify(state.token, eventIds, key);
     return Promise.resolve({ok:true, retryable:[], requeued:0, attempted:0, note:'DEMO 模式无 Outbox'});
   },
+  progressView: function(id){
+    if(state.backend==='GAS') return gasAdapter.getProgress(state.token, id);
+    return new Promise(function(resolve, reject){
+      try{ resolve(server.getProgress(id)); }catch(e){ reject(e); }
+    });
+  },
+  progressAdd: function(id, data, key){
+    if(state.backend==='GAS') return gasAdapter.progressAdd(state.token, id, data, key);
+    return new Promise(function(resolve, reject){
+      try{ resolve(server.addProgress(id, data, key)); }catch(e){ reject(e); }
+    });
+  },
   /* 登出（§9：INDEPENDENT 服务端吊销；SHARED 提示由门户管理） */
   logout: function(){
     if(state.backend==='GAS'){
@@ -1168,7 +1239,27 @@ function toast(msg, kind){
   document.body.appendChild(el);
   setTimeout(function(){ el.remove(); }, 2600);
 }
-function closeModal(id){ var el=document.getElementById(id); if(el) el.hidden=true; }
+/* NO006-FINAL R2：轻量性能标记（不含凭据/个人数据；供受控实测读取 window.__rmPerf） */
+function rmPerf(op, t0, extra){
+  try{
+    var ms = (t0 && global.performance && performance.now) ? Math.round(performance.now() - t0) : null;
+    if(!global.__rmPerf) global.__rmPerf = [];
+    var rec = { op: op, ms: ms, at: new Date().toISOString() };
+    if(extra) Object.keys(extra).forEach(function(k){ rec[k] = extra[k]; });
+    global.__rmPerf.push(rec);
+    if(global.console && console.info) console.info('[RM perf]', rec.op, rec.ms + 'ms');
+    return rec;
+  }catch(e){ return null; }
+}
+function closeModal(id){
+  var el=document.getElementById(id); if(el) el.hidden=true;
+  if(id === 'rmStatusOverlay' && statusModalCtx){
+    var ctx = statusModalCtx; statusModalCtx = null;
+    var rr = getRowById(ctx.id);
+    if(rr) paintRowStatusCell(ctx.id, rr);
+    var okb = document.getElementById('rmStatusOk'); if(okb) okb.disabled = false;
+  }
+}
 function openModal(id){ var el=document.getElementById(id); if(el) el.hidden=false; }
 
 /* GAS 模式错误横幅（P0-01：网络/鉴权失败 → 停止真实读写，明确提示，不回落 DEMO） */
@@ -1405,6 +1496,23 @@ function setTabBadge(id, n){
   el.textContent = String(n);
   el.hidden = !(n > 0);
 }
+/* NO006-FINAL R2：管理员列表内状态下拉（仅显示当前状态与合法下一状态；服务端仍做最终校验） */
+function canInlineStatus(r){ return !!(state.user && state.user.is_admin && r && r.status); }
+function statusCellInnerHtml(r){
+  var pri = (r.priority && r.priority !== 'normal')
+    ? '<span class="rm-pri pri-' + escapeHtml(r.priority) + '">' + escapeHtml(PRIORITIES[r.priority]) + '</span>' : '';
+  if(!canInlineStatus(r)){
+    return '<span class="rm-status ' + rowStatusClass(r) + '">' + escapeHtml(rowStatusLabel(r)) + '</span>' + pri;
+  }
+  var nexts = ALLOWED_TRANSITIONS[r.status] || [];
+  var html = '<select class="rm-status-select rm-status ' + rowStatusClass(r) + '" data-role="row-status" aria-label="状态更新（' + escapeHtml(r.id) + '）">'
+    + '<option value="" selected disabled>' + escapeHtml(STATUS[r.status] || r.status) + '</option>';
+  nexts.forEach(function(t){
+    html += '<option value="' + escapeHtml(t) + '">→ ' + escapeHtml(STATUS[t] || t) + '</option>';
+  });
+  html += '</select><span class="rm-row-save" data-role="row-save" hidden>保存中…</span>';
+  return html + pri;
+}
 function buildTable(rows, opts){
   opts = opts || {};
   var dateOf = opts.dateOf || function(r){ return r.created_at; };
@@ -1427,10 +1535,7 @@ function buildTable(rows, opts){
     html += '<tr class="rm-card' + (closed ? ' is-closed' : '') + (idx % 2 ? ' rm-odd' : '')
       + '" data-id="' + escapeHtml(r.id) + '" tabindex="0" role="button">';
     html += '<td class="rm-td-num">' + escapeHtml(fmtYmd(dateOf(r))) + '</td>';
-    html += '<td class="rm-td-status"><span class="rm-status ' + rowStatusClass(r) + '">' + escapeHtml(rowStatusLabel(r)) + '</span>'
-      + (r.priority && r.priority !== 'normal'
-          ? '<span class="rm-pri pri-' + escapeHtml(r.priority) + '">' + escapeHtml(PRIORITIES[r.priority]) + '</span>' : '')
-      + '</td>';
+    html += '<td class="rm-td-status">' + statusCellInnerHtml(r) + '</td>';
     html += '<td class="rm-td-title">' + titleCellHtml(r, mine) + '</td>';
     html += '<td class="rm-td-dept"><span class="rm-dept-tag">' + escapeHtml(r.dept) + '</span></td>';
     html += '<td class="rm-td-applicant">' + escapeHtml(r.applicant_name || '—') + '</td>';
@@ -1442,10 +1547,27 @@ function buildTable(rows, opts){
   });
   return html + '</tbody></table></div>';
 }
+function bindRowStatusSelect(sel){
+  if(!sel || sel.getAttribute('data-bound')) return;
+  sel.setAttribute('data-bound','1');
+  sel.addEventListener('mousedown', function(ev){ ev.stopPropagation(); });
+  sel.addEventListener('click', function(ev){ ev.stopPropagation(); });
+  sel.addEventListener('keydown', function(ev){ if(ev.key==='Enter' || ev.key===' ') ev.stopPropagation(); });
+  sel.addEventListener('change', function(){ onRowStatusChange(sel); });
+}
 function bindRowClicks(wrap){
   Array.prototype.forEach.call(wrap.querySelectorAll('tr.rm-card'), function(el){
-    el.addEventListener('click', function(){ toggleInlineDetail(el); });
-    el.addEventListener('keydown', function(ev){ if(ev.key === 'Enter'){ ev.preventDefault(); toggleInlineDetail(el); } });
+    el.addEventListener('click', function(ev){
+      if(ev.target && ev.target.closest && ev.target.closest('select,button,a,input,textarea,label')) return;
+      toggleInlineDetail(el);
+    });
+    el.addEventListener('keydown', function(ev){
+      if(ev.key === 'Enter' && !(ev.target && ev.target.closest && ev.target.closest('select,button,a,input,textarea,label'))){
+        ev.preventDefault(); toggleInlineDetail(el);
+      }
+    });
+    var sel = el.querySelector('select[data-role="row-status"]');
+    if(sel) bindRowStatusSelect(sel);
   });
 }
 /* v6（用户要求「一行固定」）：让表格容器自己滚动，thead 才能 sticky。
@@ -1558,6 +1680,28 @@ function setBadges(allRows){
   setTabBadge('tabBadgeHistory', allRows.filter(isHistoryRow).length);
 }
 
+/* 当前页签 + 筛选条件下的可见行（本地派生；与 renderList 共用，供局部更新后重算） */
+function computeVisibleRows(allRows){
+  var f = state.filter || {};
+  var showClosed = (state.tab === 'mine') || !!(f.includeClosed || f.status || state.bucket);
+  var monthOnly = !!state.monthDone;
+  var month = jstCurrentMonth();
+  var bk = state.bucket || '';
+  var rows = allRows || [];
+  if(state.tab === 'mine') rows = rows.filter(isOwnRequest);
+  rows = rows.filter(function(r){
+    if(bk === 'open'){ if(bucketOfRow(r) === 'closed') return false; }
+    else if(bk && bucketOfRow(r) !== bk) return false;
+    if(!showClosed && isHiddenRow(r)) return false;
+    if(monthOnly && !(r.status === 'DONE' && jstMonthOf(r.completed_at) === month)) return false;
+    return (!f.dept || r.dept === f.dept) && (!f.tool || r.tool === f.tool)
+      && (!f.type || r.type === f.type) && statusMatch(r, f.status)
+      && (!f.keyword || [r.id, r.title || '', r.public_summary || '', r.applicant_name || '', r.tool, r.dept, r.type]
+          .join('\n').toLowerCase().indexOf(f.keyword.toLowerCase()) >= 0);
+  });
+  return sortRowsBy(rows);
+}
+
 /* ----- 需求一览 / 我的申请（同一份快照 + 本地筛选） ----- */
 function renderList(){
   var seq = ++state.renderSeq;
@@ -1571,25 +1715,10 @@ function renderList(){
     renderStats(allRows, state.allStats);
     setBadges(allRows);
 
-    var rows = allRows;
-    if(state.tab === 'mine') rows = rows.filter(isOwnRequest);
     var f = state.filter;
     /* 我的申请：默认显示本人全部申请历史（P1-06-3）；需求一览：默认只显示尚需推进 */
     var showClosed = (state.tab === 'mine') || !!(f.includeClosed || f.status || state.bucket);
-    var monthOnly = !!state.monthDone;
-    var month = jstCurrentMonth();
-    var bk = state.bucket || '';
-    rows = rows.filter(function(r){
-      if(bk === 'open'){ if(bucketOfRow(r) === 'closed') return false; }
-      else if(bk && bucketOfRow(r) !== bk) return false;
-      if(!showClosed && isHiddenRow(r)) return false;
-      if(monthOnly && !(r.status === 'DONE' && jstMonthOf(r.completed_at) === month)) return false;
-      return (!f.dept || r.dept === f.dept) && (!f.tool || r.tool === f.tool)
-        && (!f.type || r.type === f.type) && statusMatch(r, f.status)
-        && (!f.keyword || [r.id, r.title || '', r.public_summary || '', r.applicant_name || '', r.tool, r.dept, r.type]
-            .join('\n').toLowerCase().indexOf(f.keyword.toLowerCase()) >= 0);
-    });
-    rows = sortRowsBy(rows);
+    var rows = computeVisibleRows(allRows);
     state.rowMap = {};
     rows.forEach(function(r){ state.rowMap[r.id] = r; });
 
@@ -1621,6 +1750,248 @@ function renderList(){
     else syncInlineState();
   }).catch(function(e){
     handleApiErr(e);
+  });
+}
+
+
+/* ==================== NO006-FINAL R2：列表内状态更新（管理者） ====================
+   - 只在管理员可见的下拉中显示「当前状态 + 合法下一状态」；
+   - 复用后端 rmAdmin(transition) 状态机、权限与理由规则（非受理迁移必须填写理由）；
+   - 乐观并发：携带 expected_status；服务端返回 STATE_CONFLICT:<実際の状態>；
+   - 成功：仅局部更新该行 + 统计 + 徽标（不整页刷新、不重新加载详情）；
+   - 失败：保持原状态并提示；通信异常时先核对实际状态再允许重试（同一幂等键）。 */
+var rowStatusState = {};
+var statusModalCtx = null;
+function getRowById(id){
+  var arr = state.allRows || [];
+  for(var i = 0; i < arr.length; i++){ if(arr[i].id === id) return arr[i]; }
+  return null;
+}
+function updateStateRow(newRow){
+  if(!newRow || !state.allRows) return;
+  var arr = state.allRows, found = false;
+  for(var i = 0; i < arr.length; i++){ if(arr[i].id === newRow.id){ arr[i] = newRow; found = true; break; } }
+  if(!found) arr.push(newRow);
+  state.allStats = computeStats(arr);
+  state.loadedAt = Date.now();
+}
+function findRowEl(id){
+  var list = document.querySelectorAll('#rmListView tbody tr.rm-card');
+  for(var i = 0; i < list.length; i++){ if(list[i].getAttribute('data-id') === id) return list[i]; }
+  return null;
+}
+function paintRowStatusCell(id, r){
+  var tr = findRowEl(id); if(!tr || !r) return;
+  var td = tr.querySelector('.rm-td-status'); if(!td) return;
+  td.innerHTML = statusCellInnerHtml(r);
+  var sel = td.querySelector('select[data-role="row-status"]');
+  if(sel) bindRowStatusSelect(sel);
+}
+function setRowSavingUI(id, saving, text){
+  var tr = findRowEl(id); if(!tr) return;
+  var sel = tr.querySelector('select[data-role="row-status"]');
+  if(sel) sel.disabled = !!saving;
+  var sp = tr.querySelector('[data-role="row-save"]');
+  if(sp){
+    if(saving){ sp.hidden = false; sp.textContent = text || '保存中…'; }
+    else if(!text){ sp.hidden = true; sp.textContent = ''; }
+    else { sp.hidden = false; sp.textContent = text; }
+  }
+  tr.classList.toggle('is-row-saving', !!saving);
+}
+function setStatusModalMsg(msg){
+  var el = document.getElementById('rmStatusMsg');
+  if(el){ el.textContent = msg || ''; el.className = 'rm-status-msg' + (msg ? ' is-err' : ''); }
+}
+function closeStatusModalAfterSuccess(){
+  statusModalCtx = null;
+  closeModal('rmStatusOverlay');
+}
+function onRowStatusChange(sel){
+  var tr = sel && sel.closest ? sel.closest('tr.rm-card') : null;
+  if(!tr) return;
+  var id = tr.getAttribute('data-id');
+  var r = getRowById(id);
+  var to = sel.value;
+  if(!r || !to) return;
+  if(rowStatusState[id] && rowStatusState[id].saving){ return; }
+  if((ALLOWED_TRANSITIONS[r.status] || []).indexOf(to) < 0){
+    toast('この状態には直接変更できません：' + (STATUS[r.status] || r.status) + ' → ' + (STATUS[to] || to), 'err');
+    paintRowStatusCell(id, r);
+    return;
+  }
+  if(to === 'ACCEPTED'){
+    doRowStatusUpdate(id, r, to, '', false);
+    return;
+  }
+  statusModalCtx = { id: id, to: to };
+  var txt = document.getElementById('rmStatusText');
+  if(txt) txt.textContent = '「' + (r.title || r.id) + '」：' + (STATUS[r.status] || r.status) + ' → ' + (STATUS[to] || to);
+  var reasonEl = document.getElementById('rmStatusReason'); if(reasonEl) reasonEl.value = '';
+  setStatusModalMsg('');
+  var okBtn = document.getElementById('rmStatusOk'); if(okBtn) okBtn.disabled = false;
+  openModal('rmStatusOverlay');
+  if(reasonEl) setTimeout(function(){ try{ reasonEl.focus(); }catch(e){} }, 50);
+}
+function confirmRowStatusModal(ev){
+  ev.preventDefault();
+  if(!statusModalCtx) return;
+  var reasonEl = document.getElementById('rmStatusReason');
+  var reason = reasonEl ? String(reasonEl.value || '').trim() : '';
+  if(!reason){ setStatusModalMsg('理由を入力してください（必須）'); if(reasonEl) reasonEl.focus(); return; }
+  var ctx = statusModalCtx;
+  var r = getRowById(ctx.id);
+  if(!r){ closeStatusModalAfterSuccess(); return; }
+  var okBtn = document.getElementById('rmStatusOk'); if(okBtn) okBtn.disabled = true;
+  setStatusModalMsg('');
+  doRowStatusUpdate(ctx.id, r, ctx.to, reason, true);
+}
+function applyRowAfterStatusChange(id, newRow, fromStatus, toStatus){
+  updateStateRow(newRow);
+  renderStats(state.allRows, state.allStats || computeStats(state.allRows));
+  setBadges(state.allRows);
+  var visible = computeVisibleRows(state.allRows || []);
+  var stillVisible = false;
+  for(var i = 0; i < visible.length; i++){ if(visible[i].id === id){ stillVisible = true; break; } }
+  var tr = findRowEl(id);
+  if(!stillVisible){
+    if(tr && tr.parentNode) tr.parentNode.removeChild(tr);
+    if(state.inlineId === id) closeInlineDetail();
+  } else if(!tr){
+    renderList(); return;   /* 元々非表示だった行が対象になった → ローカル再描画（通信なし） */
+  } else {
+    paintRowStatusCell(id, newRow);
+    if(state.inlineId === id){
+      var body = document.getElementById('rmInlineBody');
+      var node = body && body.querySelector('.rm-d-head .rm-status');
+      if(node){ node.textContent = rowStatusLabel(newRow); node.className = 'rm-status ' + rowStatusClass(newRow); }
+    }
+  }
+  if(state.rowMap) state.rowMap[id] = newRow;
+  var cnt = document.getElementById('fCount');
+  if(cnt) cnt.textContent = '共 ' + visible.length + ' 件';
+}
+function doRowStatusUpdate(id, r, to, reason, fromModal){
+  if(rowStatusState[id] && rowStatusState[id].saving) return;
+  rowStatusState[id] = { saving:true };
+  var t0 = (global.performance && performance.now) ? performance.now() : 0;
+  setRowSavingUI(id, true);
+  if(fromModal){ var ob0 = document.getElementById('rmStatusOk'); if(ob0) ob0.disabled = true; }
+  var keyScope = 'rs|' + id + '|' + r.status + '|' + to;
+  var key = actionKeyMap[keyScope];
+  if(!key){ key = genFormKey(); actionKeyMap[keyScope] = key; }
+  var payload = { to: to, reason: reason || '', expected_status: r.status };
+  var gen = state.gen;
+  function finishSaving(){ delete rowStatusState[id]; setRowSavingUI(id, false); }
+  function handleConflict(actual){
+    var cur = getRowById(id) || {};
+    if(actual){
+      var patched = {}; Object.keys(cur).forEach(function(k){ patched[k] = cur[k]; });
+      patched.status = actual; updateStateRow(patched);
+      applyRowAfterStatusChange(id, patched, cur.status, actual);
+    }
+    toast('他の操作で状態が「' + (STATUS[actual] || actual || '?') + '」に更新されています。最新の状態を再読み込みしました', 'err');
+    rmPerf('row_status_conflict', t0, { actual: actual, from: r.status, to: to });
+    function relist(){
+      api.list().then(function(lst){
+        if(gen !== state.gen) return;
+        if(lst && lst.ok && lst.rows){
+          var fresh = null;
+          for(var i = 0; i < lst.rows.length; i++){ if(lst.rows[i].id === id){ fresh = lst.rows[i]; break; } }
+          if(fresh){ updateStateRow(fresh); applyRowAfterStatusChange(id, fresh, fresh.status, fresh.status); }
+        }
+      }).catch(function(){});
+    }
+    if(fromModal){ closeStatusModalAfterSuccess(); }
+    finishSaving();
+    relist();
+  }
+  api.admin(id, 'transition', payload, key).then(function(res){
+    if(gen !== state.gen) return;
+    if(res && res.ok){
+      delete actionKeyMap[keyScope];
+      var newR = res.row || null;
+      if(!newR){
+        newR = {}; Object.keys(r).forEach(function(k){ newR[k] = r[k]; });
+        newR.status = res.status || to;
+        if(res.updated_at) newR.updated_at = res.updated_at;
+      }
+      if(fromModal) closeStatusModalAfterSuccess();
+      finishSaving();
+      applyRowAfterStatusChange(id, newR, r.status, newR.status);
+      toast('状態を更新しました：' + (STATUS[r.status] || r.status) + ' → ' + (STATUS[newR.status] || newR.status) + (res.duplicate ? '（冪等再試行）' : ''), 'ok');
+      rmPerf('row_status_change', t0, { from: r.status, to: newR.status, duplicate: !!res.duplicate });
+    } else if(res && res.ok === false){
+      var err = String(res.error || '操作失敗');
+      if(err.indexOf('STATE_CONFLICT:') === 0){
+        handleConflict(err.slice('STATE_CONFLICT:'.length));
+        return;
+      }
+      finishSaving();
+      if(err === 'UNAUTHORIZED' || err === 'AUTH_NOT_CONFIGURED' || err === 'AUTH_UNAVAILABLE'){
+        rejectMsg(err, '状態更新');
+        if(fromModal) closeStatusModalAfterSuccess(); else paintRowStatusCell(id, r);
+        return;
+      }
+      var friendly = err === 'REASON_REQUIRED' ? '理由が必要です（REASON_REQUIRED）'
+        : (err.indexOf('BAD_STATE:') === 0 ? '現在の状態からは変更できません（' + err + '）' : err);
+      if(fromModal){
+        setStatusModalMsg('更新に失敗しました：' + friendly + '（行の状態は変更されていません）');
+        var ob = document.getElementById('rmStatusOk'); if(ob) ob.disabled = false;
+      } else {
+        paintRowStatusCell(id, r);
+        toast('状態更新に失敗しました：' + friendly + '（元の状態を保持しています）', 'err');
+      }
+      rmPerf('row_status_error', t0, { error: err.slice(0, 60) });
+    }
+  }).catch(function(e){
+    if(gen !== state.gen) return;
+    if(apiErr(e) === 'SESSION') return;
+    if(apiErr(e) === 'AUTH'){ finishSaving(); onAuthFailure('会话已失效，请重新登录'); return; }
+    /* 通信エラー/タイムアウト：実状態を確認してから再試行を許可（同一キーで二重更新防止） */
+    setRowSavingUI(id, true, '確認中…');
+    if(fromModal) setStatusModalMsg('通信エラー：実際の状態を確認しています…');
+    api.list().then(function(lst){
+      if(gen !== state.gen) return;
+      finishSaving();
+      var cur = null;
+      if(lst && lst.ok && lst.rows){
+        for(var i = 0; i < lst.rows.length; i++){ if(lst.rows[i].id === id){ cur = lst.rows[i]; break; } }
+      }
+      if(cur && cur.status === to){
+        applyRowAfterStatusChange(id, cur, r.status, to);
+        delete actionKeyMap[keyScope];
+        if(fromModal) closeStatusModalAfterSuccess();
+        toast('通信エラーでしたが、状態は「' + (STATUS[to] || to) + '」へ更新済みと確認しました', 'ok');
+        rmPerf('row_status_change', t0, { from: r.status, to: to, reconciled: true });
+      } else if(cur){
+        updateStateRow(cur); applyRowAfterStatusChange(id, cur, cur.status, cur.status);
+        if(fromModal){
+          setStatusModalMsg('状態は「' + (STATUS[cur.status] || cur.status) + '」のままです。同じ内容で再試行できます（二重更新は防止されます）。');
+          var ob2 = document.getElementById('rmStatusOk'); if(ob2) ob2.disabled = false;
+        } else {
+          toast('状態は更新されていません（現在：' + (STATUS[cur.status] || cur.status) + '）。再試行できます。', 'err');
+        }
+      } else {
+        if(fromModal){
+          setStatusModalMsg('状態を確認できませんでした。再接続後に「更新」で再試行してください（二重更新は防止されます）。');
+          var ob3 = document.getElementById('rmStatusOk'); if(ob3) ob3.disabled = false;
+        } else {
+          paintRowStatusCell(id, r);
+          toast('通信エラー：状態を確認できませんでした。再接続後に再試行してください。', 'err');
+        }
+      }
+    }, function(){
+      if(gen !== state.gen) return;
+      finishSaving();
+      if(fromModal){
+        setStatusModalMsg('通信エラー：状態を確認できませんでした。再接続後に再試行してください。');
+        var ob4 = document.getElementById('rmStatusOk'); if(ob4) ob4.disabled = false;
+      } else {
+        paintRowStatusCell(id, r);
+        toast('通信エラー：状態を確認できませんでした。再接続後に再試行してください。', 'err');
+      }
+    });
   });
 }
 
@@ -1943,6 +2314,7 @@ function closeInlineDetail(){
   var el = document.getElementById('rmInlineRow');
   if(el && el.parentNode) el.parentNode.removeChild(el);
   state.inlineId = null;
+  state.progCtx = null;
   /* NO003-D（P0-02）：关闭即作废在途请求 —— 迟到响应不得重新打开/回填详情 */
   state.detailSeq++;
   state.currentDetailId = null;
@@ -1989,7 +2361,7 @@ function toggleInlineDetail(tr, forceOpen){
   var td = document.createElement('td');
   td.colSpan = heads;
   td.innerHTML = '<div class="rm-inline-wrap"><div class="rm-inline-bar">'
-    + '<span class="rm-inline-title" id="rmInlineTitle">需求详情｜' + escapeHtml(id) + '</span>'
+    + '<span class="rm-inline-title" id="rmInlineTitle">日次進捗管理｜' + escapeHtml(id) + '</span>'
     + '<span class="rm-inline-actions">'
     + '<button type="button" class="rm-btn rm-btn-sm" id="rmInlineToggleAll">全部收起</button>'
     + '<button type="button" class="rm-btn rm-btn-sm" id="rmInlineClose">收起</button></span></div>'
@@ -2009,163 +2381,406 @@ function toggleInlineDetail(tr, forceOpen){
   });
   openDetail(id, state.rowMap && state.rowMap[id]);
 }
+/* ==================== NO006-FINAL R2：日次進捗管理（详情） ==================== */
+function progJstYmdOfIso(ts){
+  if(!ts) return '';
+  var t = Date.parse(ts); if(isNaN(t)) return '';
+  var d = new Date(t + 9*3600000);
+  return d.getUTCFullYear() + '-' + ('0'+(d.getUTCMonth()+1)).slice(-2) + '-' + ('0'+d.getUTCDate()).slice(-2);
+}
+function fmtJstHm(ts){
+  var t = Date.parse(ts); if(isNaN(t)) return '—';
+  var d = new Date(t + 9*3600000);
+  return ('0'+d.getUTCHours()).slice(-2) + ':' + ('0'+d.getUTCMinutes()).slice(-2);
+}
+function progressActionLabel(e){
+  var a = String((e && e.action) || '');
+  if(a === 'create') return '申請登録（起票）';
+  if(a === 'transition'){
+    var f = STATUS[e.from_status] || e.from_status || '';
+    var t = STATUS[e.to_status] || e.to_status || '';
+    return '状態変更' + ((f || t) ? '：' + f + ' → ' + t : '');
+  }
+  var map = { public_status:'公開状態の設定', public_summary:'公開概要の設定', priority:'優先度の変更',
+    expected_date:'希望対応日の登録', special_hold:'特別保留の設定', attach_cleanup:'添付の整理',
+    attach_delete:'添付の削除登録', attach_extend:'添付の保留延長' };
+  return map[a] || ('操作：' + (a || '—'));
+}
+function progressTimelineHtml(res, limit){
+  var items = [];
+  (res.progress || []).forEach(function(p){ items.push({ kind:'progress', date:p.work_date || '', ts:p.ts || '', p:p }); });
+  (res.events || []).forEach(function(e){ items.push({ kind:'event', date:progJstYmdOfIso(e.ts) || '—', ts:e.ts || '', e:e }); });
+  items.sort(function(a, b){
+    if(a.date !== b.date) return String(b.date).localeCompare(String(a.date));
+    if(a.kind !== b.kind) return a.kind === 'progress' ? -1 : 1;
+    return String(b.ts).localeCompare(String(a.ts));
+  });
+  var total = items.length;
+  if(!total){
+    return { html: '<p class="rm-card-meta">進捗記録はまだありません。上のフォームから追加できます（作業のない日は記録不要です）。</p>', total:0 };
+  }
+  var shown = items.slice(0, Math.max(1, limit || 20));
+  var html = '';
+  var curDate = null, openDay = false;
+  shown.forEach(function(it){
+    if(it.date !== curDate){
+      if(openDay) html += '</div>';
+      curDate = it.date;
+      html += '<div class="rm-prog-day"><div class="rm-prog-day-head">' + escapeHtml(curDate || '—') + '</div>';
+      openDay = true;
+    }
+    if(it.kind === 'progress'){
+      var p = it.p;
+      html += '<div class="rm-prog-item is-manual">'
+        + '<div class="rm-prog-meta"><span class="rm-prog-tag">手動進捗</span>'
+        + '<span class="rm-prog-who">' + escapeHtml(p.operator_name || '—') + '</span>'
+        + '<span class="rm-prog-when">記録 ' + escapeHtml(fmtJstHm(p.ts)) + '</span></div>'
+        + '<div class="rm-prog-content">' + escapeHtml(p.content || '').replace(/\n/g, '<br>') + '</div>'
+        + (p.blocker ? '<div class="rm-prog-field"><span class="rm-prog-fl">現在の問題・ブロック</span>' + escapeHtml(p.blocker) + '</div>' : '')
+        + (p.next ? '<div class="rm-prog-field"><span class="rm-prog-fl">次のステップ</span>' + escapeHtml(p.next) + '</div>' : '')
+        + '</div>';
+    } else {
+      var e = it.e;
+      html += '<div class="rm-prog-item is-sys">'
+        + '<div class="rm-prog-meta"><span class="rm-prog-tag is-sys">システム</span>'
+        + '<span class="rm-prog-who">' + escapeHtml(e.operator_name || '—') + '</span>'
+        + '<span class="rm-prog-when">' + escapeHtml(fmtDateTime(e.ts)) + '</span></div>'
+        + '<div class="rm-prog-content">' + escapeHtml(progressActionLabel(e))
+        + (e.reason ? ' <span class="rm-prog-reason">（' + escapeHtml(e.reason) + '）</span>' : '') + '</div></div>';
+    }
+  });
+  if(openDay) html += '</div>';
+  if(total > shown.length){
+    html += '<div class="rm-prog-more"><button type="button" class="rm-btn rm-btn-sm" data-prog-more="1">さらに表示（残り ' + (total - shown.length) + ' 件）</button></div>';
+  }
+  return { html: html, total: total };
+}
+function buildDetailOpsHtml(r, isAdminNow){
+  var html = '<div class="rm-admin-actions">';
+  html += '<button type="button" class="rm-btn rm-btn-sm" data-act="comment">补充说明</button>';
+  html += '<button type="button" class="rm-btn rm-btn-sm" data-act="attach">登记附件</button>';
+  if(isAdminNow){
+    html += '<span style="flex-basis:100%"></span>';
+    html += '<button type="button" class="rm-btn rm-btn-sm rm-btn-primary" data-op="accept">受理（等待开发）</button>';
+    html += '<button type="button" class="rm-btn rm-btn-sm" data-op="need_info">要求补充</button>';
+    html += '<button type="button" class="rm-btn rm-btn-sm" data-op="reject">不受理…</button>';
+    html += '<button type="button" class="rm-btn rm-btn-sm" data-op="priority">优先级…</button>';
+    html += '<button type="button" class="rm-btn rm-btn-sm" data-op="expected_date">预计日期…</button>';
+    html += '<button type="button" class="rm-btn rm-btn-sm" data-op="transition">状态变更…</button>';
+    html += '<button type="button" class="rm-btn rm-btn-sm" data-op="public_summary">公开摘要…</button>';
+    html += '<button type="button" class="rm-btn rm-btn-sm" data-op="public_status">公开状态…</button>';
+    if(r.status === 'DONE' || r.status === 'REJECTED') html += '<button type="button" class="rm-btn rm-btn-sm" data-op="reopen">重新开启</button>';
+    html += '<button type="button" class="rm-btn rm-btn-sm" data-op="special_hold">' + ((r.special_hold === true || r.special_hold === 'TRUE') ? '取消特殊保留' : '特殊保留') + '</button>';
+  }
+  html += '</div>';
+  return html;
+}
+function buildProgressDetailHtml(res, id, opts){
+  var r = res.request || {}, u = res.user || {}, o = opts || {};
+  var isAdminNow = !!(state.user && state.user.is_admin);
+  var html = '<div class="rm-prog-head">';
+  html += '<div class="rm-d-head">'
+    + '<span class="rm-status ' + rowStatusClass(r) + '">' + escapeHtml(STATUS[r.status] || rowStatusLabel(r)) + '</span>'
+    + '<span class="rm-chip chip-dept">' + escapeHtml(r.dept || '—') + '</span>'
+    + '<span class="rm-chip chip-tool">' + escapeHtml(r.tool || '—') + '</span>'
+    + '<span class="rm-chip chip-type">' + escapeHtml(r.type || '—') + '</span>'
+    + (r.priority && r.priority !== 'normal' ? '<span class="rm-chip chip-pri pri-' + escapeHtml(r.priority) + '">優先度:' + escapeHtml(PRIORITIES[r.priority]) + '</span>' : '')
+    + (r.reopened_count ? '<span class="rm-chip chip-date">再開 ×' + escapeHtml(String(r.reopened_count)) + '</span>' : '')
+    + ((r.special_hold === true || r.special_hold === 'TRUE') ? '<span class="rm-chip chip-date">特別保留</span>' : '')
+    + '</div>';
+  html += '<div class="rm-d-title">' + escapeHtml(r.title || '—') + '</div>';
+  html += '<dl class="rm-d-kv rm-prog-kv">'
+    + '<dt>需求编号</dt><dd>' + escapeHtml(r.id || id) + '</dd>'
+    + '<dt>所属课室</dt><dd>' + escapeHtml(r.dept || '—') + '</dd>'
+    + '<dt>担当</dt><dd>' + escapeHtml(r.assignee_name || '—') + '</dd>'
+    + '<dt>現在の状態</dt><dd>' + escapeHtml(STATUS[r.status] || r.status || '—') + '</dd>'
+    + '<dt>申請者</dt><dd>' + escapeHtml(r.applicant_name || '—') + '（' + escapeHtml(r.applicant_email || '—') + '）</dd>'
+    + '<dt>申請日</dt><dd>' + escapeHtml(fmtYmd(r.created_at)) + '</dd>'
+    + (r.due_date ? '<dt>希望完成日</dt><dd>' + escapeHtml(fmtYmd(r.due_date)) + '</dd>' : '')
+    + (r.expected_date ? '<dt>預計対応日</dt><dd>' + escapeHtml(fmtYmd(r.expected_date)) + '</dd>' : '')
+    + '</dl>';
+  html += '</div>';
+  if(isAdminNow){
+    html += '<section class="rm-prog-add">'
+      + '<h3 class="rm-prog-h">進捗記録追加</h3>'
+      + '<form id="rmProgForm" novalidate>'
+      + '<div class="rm-prog-form-row">'
+      + '<label class="rm-field"><span class="rm-field-label">作業日（JST） <em>*</em></span>'
+      + '<input type="date" id="rmProgDate" class="rm-input" value="' + escapeHtml(o.today || '') + '" max="' + escapeHtml(o.today || '') + '" required></label>'
+      + '<div class="rm-prog-recorder"><span class="rm-field-label">記録者（サーバー確認済み）</span>'
+      + '<b>' + escapeHtml(u.name || (state.user && state.user.name) || '—') + '</b>'
+      + '<span class="rm-prog-note">入力時刻はサーバーで自動記録されます</span></div>'
+      + '</div>'
+      + '<label class="rm-field"><span class="rm-field-label">作業内容 <em>*</em></span>'
+      + '<textarea id="rmProgContent" class="rm-input" rows="3" maxlength="2000" placeholder="行った作業・進捗（必須）" required></textarea></label>'
+      + '<div class="rm-prog-form-row">'
+      + '<label class="rm-field"><span class="rm-field-label">現在の問題・ブロック（任意）</span>'
+      + '<input type="text" id="rmProgBlocker" class="rm-input" maxlength="1000" placeholder="ブロッカー等（任意）"></label>'
+      + '<label class="rm-field"><span class="rm-field-label">次のステップ（任意）</span>'
+      + '<input type="text" id="rmProgNext" class="rm-input" maxlength="1000" placeholder="次に行うこと（任意）"></label>'
+      + '</div>'
+      + '<div class="rm-form-actions"><span class="rm-prog-msg" id="rmProgMsg" role="status"></span>'
+      + '<button type="submit" class="rm-btn rm-btn-primary" id="rmProgSubmit">進捗を追加</button></div>'
+      + '</form></section>';
+  } else {
+    html += '<div class="rm-prog-readonly-note">進捗記録の追加は管理者のみ可能です（閲覧範囲は従来の権限に従います）。</div>';
+  }
+  var tl = progressTimelineHtml(res, o.limit || 20);
+  html += '<section class="rm-prog-history-wrap"><h3 class="rm-prog-h">進捗履歴</h3>'
+    + '<div id="rmProgTimeline">' + tl.html + '</div></section>';
+  html += '<details class="rm-d-section rm-orig-sec" id="rmOrigSec" data-open="0">'
+    + '<summary class="rm-d-sec-title">原始申請（本文・添付・補足説明）</summary>'
+    + '<div class="rm-d-sec-body" id="rmOrigBody"><div class="rm-d-loading rm-orig-placeholder">展開すると読み込みます（元の申請内容は変更されません）…</div></div></details>';
+  html += '<details class="rm-d-section" id="rmDetailOpsSec">'
+    + '<summary class="rm-d-sec-title">操作</summary><div class="rm-d-sec-body">' + buildDetailOpsHtml(r, isAdminNow) + '</div></details>';
+  return html;
+}
+function renderOrigDetail(host, ores, id){
+  var r = ores.request || {};
+  var html = '<div class="rm-orig-grid"><dl class="rm-d-kv">'
+    + '<dt>申請者</dt><dd>' + escapeHtml(r.applicant_name || '—') + '（' + escapeHtml(r.applicant_email || '—') + '）</dd>'
+    + '<dt>申請時間</dt><dd>' + fmtDateTime(r.created_at) + '</dd>'
+    + '<dt>受理担当</dt><dd>' + escapeHtml(r.assignee_name || '—') + '（' + escapeHtml(r.assignee_email || '—') + '）</dd>'
+    + '<dt>所属課室</dt><dd>' + escapeHtml(r.dept || '—') + '</dd>'
+    + '<dt>対象ツール</dt><dd>' + escapeHtml(r.tool || '—') + '</dd>'
+    + '<dt>申請種別</dt><dd>' + escapeHtml(r.type || '—') + '</dd>'
+    + (r.urgency ? '<dt>緊急度</dt><dd>' + escapeHtml(r.urgency) + '</dd>' : '')
+    + (r.due_date ? '<dt>希望完成日</dt><dd>' + escapeHtml(fmtYmd(r.due_date)) + '</dd>' : '')
+    + (r.expected_date ? '<dt>預計対応日</dt><dd>' + escapeHtml(fmtYmd(r.expected_date)) + '</dd>' : '')
+    + (r.deliverable_url ? '<dt>納品リンク</dt><dd><a href="' + escapeHtml(r.deliverable_url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(r.deliverable_url) + '</a></dd>' : '')
+    + (r.completed_at ? '<dt>完了日時</dt><dd>' + fmtDateTime(r.completed_at) + '</dd>' : '')
+    + (r.release_version ? '<dt>リリース版</dt><dd>' + escapeHtml(r.release_version) + '</dd>' : '')
+    + (r.reject_reason ? '<dt>不受理理由</dt><dd>' + escapeHtml(r.reject_reason) + '</dd>' : '')
+    + '</dl>';
+  html += '<div class="rm-orig-sec-block"><h4>公開概要（他のユーザーにも表示）</h4><div class="rm-c-body">'
+    + escapeHtml(r.public_summary || '（未設定：他のユーザーには番号・ツール・課室・公開状態のみ表示）') + '</div></div>';
+  html += '<div class="rm-orig-sec-block"><h4>現在の問題</h4><div class="rm-c-body">' + escapeHtml(r.problem || '—') + '</div></div>';
+  html += '<div class="rm-orig-sec-block"><h4>期待する改善</h4><div class="rm-c-body">' + escapeHtml(r.improve || '—') + '</div></div>';
+  if(r.dev_result) html += '<div class="rm-orig-sec-block"><h4>開発結果</h4><div class="rm-c-body">' + escapeHtml(r.dev_result) + '</div></div>';
+  if(r.verify_result) html += '<div class="rm-orig-sec-block"><h4>現場検証</h4><div class="rm-c-body">' + escapeHtml(r.verify_result) + '</div></div>';
+  var att = ores.attachments || [];
+  var attHtml = '';
+  if(att.length){
+    attHtml += '<table class="rm-attach-table"><tr><th>Box リンク</th><th>元のファイル名</th><th>サイズ</th><th>状態</th><th>登録日</th></tr>';
+    att.forEach(function(a){
+      var isDeleted = a.status === 'admin_deleted';
+      attHtml += '<tr><td>' + (isDeleted ? '<span class="rm-a-status-admin_deleted">' + escapeHtml(a.url) + '</span>' : '<a href="' + escapeHtml(a.url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(a.url) + '</a>') + '</td>';
+      attHtml += '<td>' + escapeHtml(a.original_name || '—') + '</td><td>' + escapeHtml(a.size || '—') + '</td>';
+      attHtml += '<td><span class="rm-a-status-' + escapeHtml(a.status) + '">' + (isDeleted ? '管理者登録済み削除' : '登録済み') + '</span></td>';
+      attHtml += '<td>' + escapeHtml(fmtDate(a.registered_at)) + '</td></tr>';
+    });
+    attHtml += '</table>';
+  } else {
+    attHtml += '<p class="rm-card-meta">添付はまだありません（添付なしの申請も可能。登録後も追加できます）。</p>';
+  }
+  attHtml += '<div class="rm-admin-actions" style="margin-top:10px"><button type="button" class="rm-btn rm-btn-sm" data-act="attach">＋ 添付登録（Box リンク）</button></div>';
+  html += '<div class="rm-orig-sec-block"><h4>添付（BOX_LINK_MODE）</h4>' + attHtml + '</div>';
+  var cmts = ores.comments || [];
+  var cmtHtml = '';
+  if(cmts.length){
+    cmts.forEach(function(c){
+      cmtHtml += '<div class="rm-c-item"><div class="rm-c-meta">' + escapeHtml(fmtDateTime(c.ts)) + ' · '
+        + escapeHtml(c.author_name) + (c.role === 'admin' ? ' <span class="rm-c-role-admin">[管理者]</span>' : '') + '</div>'
+        + '<div class="rm-c-body">' + escapeHtml(c.body) + '</div></div>';
+    });
+  } else {
+    cmtHtml += '<p class="rm-card-meta">補足説明はまだありません。</p>';
+  }
+  cmtHtml += '<div class="rm-admin-actions" style="margin-top:8px"><button type="button" class="rm-btn rm-btn-sm" data-act="comment">＋ 補足説明</button></div>';
+  html += '<div class="rm-orig-sec-block"><h4>補足説明 / 追加資料</h4>' + cmtHtml + '</div></div>';
+  host.innerHTML = html;
+  Array.prototype.forEach.call(host.querySelectorAll('[data-act]'), function(b){
+    var act = b.getAttribute('data-act');
+    if(act === 'attach') b.addEventListener('click', function(){ openAttachModal(id); });
+    if(act === 'comment') b.addEventListener('click', function(){ openCommentModal(id); });
+  });
+}
+function submitProgressForm(id, res){
+  if(!res) return;
+  if(submitProgressForm.busy) return;
+  var contentEl = document.getElementById('rmProgContent');
+  var dateEl = document.getElementById('rmProgDate');
+  var blockerEl = document.getElementById('rmProgBlocker');
+  var nextEl = document.getElementById('rmProgNext');
+  var msgEl = document.getElementById('rmProgMsg');
+  var btn = document.getElementById('rmProgSubmit');
+  function msg(t, ok){
+    if(msgEl){ msgEl.textContent = t || ''; msgEl.className = 'rm-prog-msg' + (t ? (ok ? ' is-ok' : ' is-err') : ''); }
+  }
+  var content = contentEl ? String(contentEl.value || '').trim() : '';
+  if(!content){ msg('作業内容を入力してください', false); if(contentEl) contentEl.focus(); return; }
+  var workDate = (dateEl && dateEl.value) ? String(dateEl.value) : jstTodayYmd();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(workDate)){ msg('作業日の形式が正しくありません（YYYY-MM-DD）', false); return; }
+  if(workDate > jstTodayYmd()){ msg('作業日に未来日は指定できません', false); return; }
+  var blocker = blockerEl ? String(blockerEl.value || '').trim() : '';
+  var next = nextEl ? String(nextEl.value || '').trim() : '';
+  if(progFormTarget !== id || !progFormKey){ progFormKey = genFormKey(); progFormTarget = id; }
+  var key = progFormKey;
+  submitProgressForm.busy = true;
+  if(btn){ btn.disabled = true; btn.textContent = '追加中…'; }
+  msg('');
+  var t0 = (global.performance && performance.now) ? performance.now() : 0;
+  var gen = state.gen;
+  api.progressAdd(id, { work_date: workDate, content: content, blocker: blocker, next: next }, key).then(function(out){
+    if(gen !== state.gen) return;
+    if(out && out.ok){
+      toast(out.duplicate ? '既に登録済みの進捗です（冪等再試行）' : '進捗記録を追加しました', 'ok');
+      progFormKey = null; progFormTarget = null;
+      if(out.entry){
+        res.progress = res.progress || [];
+        var exists = res.progress.some(function(p){ return p.id && p.id === out.entry.id; });
+        if(!exists) res.progress.push(out.entry);
+        res.progress.sort(function(a, b){
+          return String(b.work_date).localeCompare(String(a.work_date)) || String(b.ts).localeCompare(String(a.ts));
+        });
+        var tl = document.getElementById('rmProgTimeline');
+        if(tl && state.progCtx && state.progCtx.id === id){
+          var tlOut = progressTimelineHtml(res, state.progCtx.limit || 20);
+          tl.innerHTML = tlOut.html;
+        }
+      }
+      if(contentEl) contentEl.value = '';
+      if(blockerEl) blockerEl.value = '';
+      if(nextEl) nextEl.value = '';
+      msg('追加しました（作業日：' + workDate + '）', true);
+      rmPerf('progress_add', t0, { duplicate: !!out.duplicate });
+    } else {
+      var err = (out && out.error) || '追加に失敗しました';
+      if(err === 'UNAUTHORIZED' || err === 'AUTH_NOT_CONFIGURED' || err === 'AUTH_UNAVAILABLE'){ rejectMsg(err, '進捗'); }
+      msg('追加に失敗しました：' + err + '（入力内容は保持しています。再試行できます）', false);
+    }
+  }).catch(function(e){
+    if(gen !== state.gen) return;
+    if(apiErr(e) === 'SESSION') return;
+    if(apiErr(e) === 'AUTH'){ onAuthFailure('会话已失效，请重新登录'); return; }
+    if(apiErr(e) === 'NETWORK'){
+      msg('通信エラー：登録結果を確認できませんでした。履歴を確認のうえ、同じ内容のまま再送信すると二重登録を防いで再試行します。', false);
+    } else {
+      msg('エラー：' + ((e && (e.msg || e.code || e.rmCode)) || '通信エラー'), false);
+    }
+  }).then(function(){
+    if(gen === state.gen){
+      submitProgressForm.busy = false;
+      if(btn){ btn.disabled = false; btn.textContent = '進捗を追加'; }
+    }
+  });
+}
 function openDetail(id, seed){
-  /* NO003-C：GAS 单次往返约 3–6 秒，直接等接口会像"点了没反应"。
-     先用列表已有的行数据把弹窗打开（骨架），接口返回后再整块替换为完整内容。
-     NO003-D（P0-02）：用 detailSeq 作废在途请求 —— 快速点 A→B 时 A 的迟到响应必须丢弃；
-     详情已关闭时迟到响应不得回填/重开。 */
   var seq = ++state.detailSeq;
   state.currentDetailId = id;
-  /* NO003-D-FIX1（P0-03）：列表重渲染会移除行内详情容器；此时若无 seed 直接调用 openDetail，
-     detailVisible() 会因容器缺失而判「已关闭」→ 响应被丢弃、页面空白。
-     这里先确保有可见容器（行内优先，否则回落弹窗）。 */
   if(!document.getElementById('rmInlineBody') && !seed) openModal('rmDetailOverlay');
   function stale(){ return seq !== state.detailSeq || state.currentDetailId !== id || !detailVisible(id); }
   if(seed){
-    detailTitleEl().textContent = '需求详情｜'+id;
+    detailTitleEl().textContent = '日次進捗管理｜' + id;
     detailBodyEl().innerHTML = '<div class="rm-d-head">'
-      +'<span class="rm-status '+rowStatusClass(seed)+'">'+escapeHtml(rowStatusLabel(seed))+'</span>'
-      +'<span class="rm-chip chip-dept">'+escapeHtml(seed.dept)+'</span>'
-      +'<span class="rm-chip chip-tool">'+escapeHtml(seed.tool)+'</span>'
-      +'<span class="rm-chip chip-type">'+escapeHtml(seed.type)+'</span></div>'
-      +'<div class="rm-d-title">'+escapeHtml(rowTitle(seed))+'</div>'
-      +'<div class="rm-d-loading">正在读取详情…（服务端往返约 3–6 秒）</div>';
+      + '<span class="rm-status ' + rowStatusClass(seed) + '">' + escapeHtml(rowStatusLabel(seed)) + '</span>'
+      + '<span class="rm-chip chip-dept">' + escapeHtml(seed.dept) + '</span>'
+      + '<span class="rm-chip chip-tool">' + escapeHtml(seed.tool) + '</span>'
+      + '<span class="rm-chip chip-type">' + escapeHtml(seed.type) + '</span></div>'
+      + '<div class="rm-d-title">' + escapeHtml(rowTitle(seed)) + '</div>'
+      + '<div class="rm-d-loading">日次進捗を読み込み中…（サーバー確認のため数秒かかることがあります）</div>';
     if(!document.getElementById('rmInlineBody')) openModal('rmDetailOverlay');
   }
   function detailFail(msg){
     var b = detailBodyEl();
-    if(seed && b && /rm-d-loading/.test(b.innerHTML)){
+    if(b && /rm-d-loading/.test(b.innerHTML)){
       b.innerHTML = '<div class="rm-d-loading" style="animation:none;border-color:#fca5a5;background:#fef2f2;color:#b91c1c">'
-        + '详情读取失败：' + escapeHtml(String(msg||'未知错误')) + '<br><span style="font-weight:400">请关闭后重试；若持续失败请联系管理员。</span></div>';
+        + '進捗の読み込みに失敗しました：' + escapeHtml(String(msg || '未知错误')) + '<br><span style="font-weight:400">閉じてから再試行してください。継続して失敗する場合は管理者へ連絡してください。</span></div>';
     }
   }
-  return api.get(id).then(function(res){
-    if(stale()) return;                                  /* 迟到/已关闭/已切换 → 丢弃 */
-    if(!res || res.ok===false){ detailFail((res&&res.error)||'读取失败'); toast('无法读取详情：'+((res&&res.error)||''),'err'); return; }
-    var r = res.request, full = res.full;
-    detailTitleEl().textContent = '需求详情｜'+r.id;
-    var body = detailBodyEl();
-    var html='';
-    html+='<div class="rm-d-head">';
-    html+='<span class="rm-status '+rowStatusClass(r)+'">'+escapeHtml(rowStatusLabel(r))+'</span>';
-    html+='<span class="rm-chip chip-dept">'+escapeHtml(r.dept)+'</span><span class="rm-chip chip-tool">'+escapeHtml(r.tool)+'</span>';
-    html+='<span class="rm-chip chip-type">'+escapeHtml(r.type)+'</span>';
-    if(r.priority && r.priority!=='normal') html+='<span class="rm-chip chip-pri pri-'+escapeHtml(r.priority)+'">優先度:'+escapeHtml(PRIORITIES[r.priority])+'</span>';
-    if(r.reopened_count) html+='<span class="rm-chip chip-date">重新开启 ×'+escapeHtml(String(r.reopened_count))+'</span>';
-    if(r.special_hold===true || r.special_hold==='TRUE') html+='<span class="rm-chip chip-date">特殊保留</span>';
-    html+='</div>';
-    html+='<div class="rm-d-title">'+escapeHtml(rowTitle(r))+'</div>';
-    if(!full){
-      html+=dSec('公开概要', '<div class="rm-c-body">'+escapeHtml(r.public_summary || '（申請概要未公開）')+'</div>');
-      html+=dSec('申请信息（公开范围）',
-        '<dl class="rm-d-kv">'
-        +'<dt>需求编号</dt><dd>'+escapeHtml(r.id)+'</dd>'
-        +'<dt>申请时间</dt><dd>'+fmtDateTime(r.created_at)+'</dd>'
-        +'<dt>所属课室</dt><dd>'+escapeHtml(r.dept)+'</dd>'
-        +'<dt>对应工具</dt><dd>'+escapeHtml(r.tool)+'</dd>'
-        +'<dt>申请类型</dt><dd>'+escapeHtml(r.type)+'</dd>'
-        +'<dt>公开状态</dt><dd>'+escapeHtml(publicStatusOf(r))+'</dd>'
-        +'</dl>');
-      html+='<div class="rm-card-meta" style="margin-top:10px">该需求为他人申请。普通用户仅可见公开概要与公开状态；详细内容、评论、附件与处理履历不对非本人公开。</div>';
-    } else {
-      html+=dSec('申请信息',
-        '<dl class="rm-d-kv">'
-        +'<dt>需求编号</dt><dd>'+escapeHtml(r.id)+'</dd>'
-        +'<dt>申请时间</dt><dd>'+fmtDateTime(r.created_at)+'</dd>'
-        +'<dt>申请人</dt><dd>'+escapeHtml(r.applicant_name)+'（'+escapeHtml(r.applicant_email||'—')+'）</dd>'
-        +'<dt>所属课室</dt><dd>'+escapeHtml(r.dept)+'</dd>'
-        +'<dt>对应工具</dt><dd>'+escapeHtml(r.tool)+'</dd>'
-        +'<dt>申请类型</dt><dd>'+escapeHtml(r.type)+'</dd>'
-        +'<dt>受理负责人</dt><dd>'+escapeHtml(r.assignee_name||'—')+'（'+escapeHtml(r.assignee_email||'—')+'）</dd>'
-        +'<dt>公开状态</dt><dd>'+escapeHtml(publicStatusOf(r))+'</dd>'
-        +(r.urgency?'<dt>紧急度</dt><dd>'+escapeHtml(r.urgency)+'</dd>':'')
-        +(r.due_date?'<dt>希望完成日</dt><dd>'+escapeHtml(fmtYmd(r.due_date))+'</dd>':'')
-        +(r.expected_date?'<dt>预计对应日</dt><dd>'+escapeHtml(fmtYmd(r.expected_date))+'</dd>':'')
-        +(r.deliverable_url?'<dt>纳品链接</dt><dd><a href="'+escapeHtml(r.deliverable_url)+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(r.deliverable_url)+'</a></dd>':'')
-        +(r.completed_at?'<dt>完了日期</dt><dd>'+fmtDateTime(r.completed_at)+'</dd>':'')
-        +(r.release_version?'<dt>上线版本</dt><dd>'+escapeHtml(r.release_version)+'</dd>':'')
-        +(r.reject_reason?'<dt>不受理理由</dt><dd>'+escapeHtml(r.reject_reason)+'</dd>':'')
-        +'</dl>');
-      html+=dSec('公开概要（其他用户可见）', '<div class="rm-c-body">'+escapeHtml(r.public_summary || '（未设置：其他用户仅见编号/工具/课室/公开状态）')+'</div>', {open:false});
-      html+=dSec('当前问题', '<div class="rm-c-body">'+escapeHtml(r.problem)+'</div>');
-      html+=dSec('期望改善方式', '<div class="rm-c-body">'+escapeHtml(r.improve)+'</div>');
-      if(r.dev_result) html+=dSec('开发结果', '<div class="rm-c-body">'+escapeHtml(r.dev_result)+'</div>');
-      if(r.verify_result) html+=dSec('现场验收', '<div class="rm-c-body">'+escapeHtml(r.verify_result)+'</div>');
-
-      var attHtml = '';
-      if(res.attachments && res.attachments.length){
-        attHtml+='<table class="rm-attach-table"><tr><th>Box 链接</th><th>原文件名</th><th>容量</th><th>状态</th><th>登记时间</th></tr>';
-        res.attachments.forEach(function(a){
-          var isDeleted = a.status==='admin_deleted';
-          attHtml+='<tr><td>'+(isDeleted? '<span class="rm-a-status-admin_deleted">'+escapeHtml(a.url)+'</span>' : '<a href="'+escapeHtml(a.url)+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(a.url)+'</a>')+'</td>';
-          attHtml+='<td>'+escapeHtml(a.original_name||'—')+'</td><td>'+escapeHtml(a.size||'—')+'</td>';
-          attHtml+='<td><span class="rm-a-status-'+a.status+'">'+(isDeleted?'管理员登记已删除':'已登记链接／待确认')+'</span></td>';
-          attHtml+='<td>'+escapeHtml(fmtDate(a.registered_at))+'</td></tr>';
-        });
-        attHtml+='</table>';
-      } else {
-        attHtml+='<p class="rm-card-meta">尚无附件。允许无附件提交；可在提交后随时追加登记。</p>';
-      }
-      attHtml+='<div class="rm-admin-actions" style="margin-top:10px"><button type="button" class="rm-btn rm-btn-sm" data-act="attach">＋ 登记附件（Box 链接）</button></div>';
-      html+=dSec('附件（BOX_LINK_MODE）', attHtml, {open:false, count:(res.attachments||[]).length});
-
-      var cmtHtml = '';
-      if(res.comments && res.comments.length){
-        res.comments.forEach(function(c){
-          cmtHtml+='<div class="rm-c-item"><div class="rm-c-meta">'+escapeHtml(fmtDateTime(c.ts))+' · '
-            +escapeHtml(c.author_name)+(c.role==='admin'?' <span class="rm-c-role-admin">[管理员]</span>':'')+'</div>'
-            +'<div class="rm-c-body">'+escapeHtml(c.body)+'</div></div>';
-        });
-      } else { cmtHtml+='<p class="rm-card-meta">尚无补充说明。</p>'; }
-      cmtHtml+='<div class="rm-admin-actions" style="margin-top:8px"><button type="button" class="rm-btn rm-btn-sm" data-act="comment">＋ 补充说明</button></div>';
-      html+=dSec('补充说明 / 追加资料', cmtHtml, {open:false, cls:'rm-comments', count:(res.comments||[]).length});
-
-      var hisHtml = '<div class="rm-history"><table>';
-      hisHtml+='<tr><th>时间</th><th>操作人</th><th>操作</th><th>状态变化</th><th>理由/备注</th></tr>';
-      (res.history||[]).slice().reverse().forEach(function(h){
-        hisHtml+='<tr><td>'+escapeHtml(fmtDateTime(h.ts))+'</td><td>'+escapeHtml(h.operator_name)+'</td>'
-          +'<td>'+escapeHtml(h.action)+'</td>'
-          +'<td>'+(h.from_status? escapeHtml(STATUS[h.from_status]||h.from_status)+' → ':'')+escapeHtml(STATUS[h.to_status]||h.to_status||'')+'</td>'
-          +'<td>'+escapeHtml(h.reason||'—')+'</td></tr>';
-      });
-      hisHtml+='</table></div>';
-      html+=dSec('处理履历（追加式，只读）', hisHtml, {open:false, count:(res.history||[]).length});
-
-      var opHtml = '<div class="rm-admin-actions">';
-      opHtml+='<button type="button" class="rm-btn rm-btn-sm" data-act="comment">补充说明</button>';
-      opHtml+='<button type="button" class="rm-btn rm-btn-sm" data-act="attach">登记附件</button>';
-      if(state.user && state.user.is_admin){
-        opHtml+='<span style="flex-basis:100%"></span>';
-        opHtml+='<button type="button" class="rm-btn rm-btn-sm rm-btn-primary" data-op="accept">受理（等待开发）</button>';
-        opHtml+='<button type="button" class="rm-btn rm-btn-sm" data-op="need_info">要求补充</button>';
-        opHtml+='<button type="button" class="rm-btn rm-btn-sm" data-op="reject">不受理…</button>';
-        opHtml+='<button type="button" class="rm-btn rm-btn-sm" data-op="priority">优先级…</button>';
-        opHtml+='<button type="button" class="rm-btn rm-btn-sm" data-op="expected_date">预计日期…</button>';
-        opHtml+='<button type="button" class="rm-btn rm-btn-sm" data-op="transition">状态变更…</button>';
-        opHtml+='<button type="button" class="rm-btn rm-btn-sm" data-op="public_summary">公开摘要…</button>';
-        opHtml+='<button type="button" class="rm-btn rm-btn-sm" data-op="public_status">公开状态…</button>';
-        if(r.status==='DONE'||r.status==='REJECTED') opHtml+='<button type="button" class="rm-btn rm-btn-sm" data-op="reopen">重新开启</button>';
-        opHtml+='<button type="button" class="rm-btn rm-btn-sm" data-op="special_hold">'+((r.special_hold===true||r.special_hold==='TRUE')?'取消特殊保留':'特殊保留')+'</button>';
-      }
-      opHtml+='</div>';
-      html+=dSec('操作', opHtml);
+  var t0 = (global.performance && performance.now) ? performance.now() : 0;
+  return api.progressView(id).then(function(res){
+    if(stale()) return;
+    if(!res || res.ok === false){
+      detailFail((res && res.error) || '读取失败');
+      toast('進捗を読み込めませんでした：' + ((res && res.error) || ''), 'err');
+      return;
     }
-    body.innerHTML = html;
+    detailTitleEl().textContent = '日次進捗管理｜' + id;
+    var body = detailBodyEl();
+    if(!res.full){
+      var r0 = res.request || {};
+      var h0 = '<div class="rm-d-head"><span class="rm-status ' + rowStatusClass(r0) + '">' + escapeHtml(rowStatusLabel(r0)) + '</span>'
+        + '<span class="rm-chip chip-dept">' + escapeHtml(r0.dept || '—') + '</span>'
+        + '<span class="rm-chip chip-tool">' + escapeHtml(r0.tool || '—') + '</span>'
+        + '<span class="rm-chip chip-type">' + escapeHtml(r0.type || '—') + '</span></div>';
+      h0 += '<div class="rm-d-title">' + escapeHtml(rowTitle(r0)) + '</div>';
+      h0 += dSec('公開概要', '<div class="rm-c-body">' + escapeHtml(r0.public_summary || '（申請概要未公開）') + '</div>');
+      h0 += dSec('申請情報（公開範囲）',
+        '<dl class="rm-d-kv">'
+        + '<dt>需求编号</dt><dd>' + escapeHtml(r0.id) + '</dd>'
+        + '<dt>申請時間</dt><dd>' + fmtDateTime(r0.created_at) + '</dd>'
+        + '<dt>所属課室</dt><dd>' + escapeHtml(r0.dept) + '</dd>'
+        + '<dt>対象ツール</dt><dd>' + escapeHtml(r0.tool) + '</dd>'
+        + '<dt>申請種別</dt><dd>' + escapeHtml(r0.type) + '</dd>'
+        + '<dt>公開状態</dt><dd>' + escapeHtml(publicStatusOf(r0)) + '</dd>'
+        + '</dl>');
+      h0 += '<div class="rm-card-meta" style="margin-top:10px">該当需求は他のユーザーの申請です。一般ユーザーは公開概要と公開状態のみ閲覧できます（詳細・進捗・添付・履歴は非公開）。</div>';
+      body.innerHTML = h0;
+      syncInlineToggleAll();
+      state.currentDetailId = id;
+      if(!document.getElementById('rmInlineBody')) openModal('rmDetailOverlay');
+      rmPerf('open_detail_progress', t0, { full:false });
+      return;
+    }
+    var progLimit = 20;
+    body.innerHTML = buildProgressDetailHtml(res, id, { today: jstTodayYmd(), limit: progLimit });
+    state.progCtx = { id: id, res: res, limit: progLimit };
     syncInlineToggleAll();
     Array.prototype.forEach.call(body.querySelectorAll('details.rm-d-section'), function(d){
       d.addEventListener('toggle', syncInlineToggleAll);
     });
-    state.currentDetailId = id;
-    if(!document.getElementById('rmInlineBody')) openModal('rmDetailOverlay');
+    var origSec = document.getElementById('rmOrigSec');
+    var origBody = document.getElementById('rmOrigBody');
+    function loadOriginal(){
+      if(!origBody || origBody.getAttribute('data-loading') === '1' || origBody.getAttribute('data-loaded') === '1') return;
+      origBody.setAttribute('data-loading', '1');
+      origBody.innerHTML = '<div class="rm-d-loading">原始申請を読み込み中…</div>';
+      api.get(id).then(function(ores){
+        if(!document.body.contains(origBody)) return;
+        origBody.removeAttribute('data-loading');
+        if(!ores || ores.ok === false){
+          origBody.innerHTML = '<div class="rm-d-loading" style="animation:none;border-color:#fca5a5;background:#fef2f2;color:#b91c1c">原始申請の読み込みに失敗しました：' + escapeHtml((ores && ores.error) || '') + '</div>';
+          return;
+        }
+        renderOrigDetail(origBody, ores, id);
+        origBody.setAttribute('data-loaded', '1');
+      }).catch(function(e){
+        if(!document.body.contains(origBody)) return;
+        origBody.removeAttribute('data-loading');
+        origBody.innerHTML = '<div class="rm-d-loading" style="animation:none;border-color:#fca5a5;background:#fef2f2;color:#b91c1c">通信エラー：' + escapeHtml((e && (e.msg || e.code)) || '読み込み失敗') + '</div>';
+      });
+    }
+    if(origSec) origSec.addEventListener('toggle', function(){ if(origSec.open) loadOriginal(); });
     Array.prototype.forEach.call(body.querySelectorAll('[data-act]'), function(b){
       var act = b.getAttribute('data-act');
-      if(act==='attach') b.addEventListener('click', function(){ openAttachModal(id); });
-      if(act==='comment') b.addEventListener('click', function(){ openCommentModal(id); });
+      if(act === 'attach') b.addEventListener('click', function(){ openAttachModal(id); });
+      if(act === 'comment') b.addEventListener('click', function(){ openCommentModal(id); });
     });
     Array.prototype.forEach.call(body.querySelectorAll('[data-op]'), function(b){
-      b.addEventListener('click', function(){ openAdminModal(id, b.getAttribute('data-op'), r); });
+      b.addEventListener('click', function(){ openAdminModal(id, b.getAttribute('data-op'), res.request); });
     });
-  }).catch(function(e){ if(stale()) return; detailFail(apiErr(e)||'网络异常'); handleApiErr(e); });
+    var pf = document.getElementById('rmProgForm');
+    if(pf) pf.addEventListener('submit', function(ev){ ev.preventDefault(); submitProgressForm(id, res); });
+    var tl = document.getElementById('rmProgTimeline');
+    if(tl){
+      tl.addEventListener('click', function(ev){
+        var btn = ev.target && ev.target.closest ? ev.target.closest('[data-prog-more]') : null;
+        if(!btn) return;
+        if(!state.progCtx || state.progCtx.id !== id) return;
+        state.progCtx.limit = (state.progCtx.limit || 20) + 20;
+        var out = progressTimelineHtml(res, state.progCtx.limit);
+        tl.innerHTML = out.html;
+      });
+    }
+    state.currentDetailId = id;
+    if(!document.getElementById('rmInlineBody')) openModal('rmDetailOverlay');
+    rmPerf('open_detail_progress', t0, { full:true, progress:(res.progress || []).length, events:(res.events || []).length });
+  }).catch(function(e){
+    if(stale()) return;
+    detailFail(apiErr(e) || '网络异常');
+    handleApiErr(e);
+  });
 }
 
 /* 刷新后重新显示原详情：行还在 → 重新展开行内详情；行不在了 → 回落弹窗 */
@@ -2191,6 +2806,7 @@ var attachKey = null, attachKeyTarget = null;
 var commentKey = null, commentKeyTarget = null;
 var adminKey = null, adminKeySig = null;
 var noteKey = null;
+var progFormKey = null, progFormTarget = null;
 
 /* ----- 新需求申请（P1 课室锁定本人课室；管理员可选） ----- */
 /* NO003-C v4：课室 = 所选工具的归属课室（默认 共通，可自由切换）；工具只显示该课室的工具；
@@ -2257,6 +2873,7 @@ var submitting = false;
 function submitNew(ev){
   ev.preventDefault();
   if(submitting) return;
+  var perfT0 = (global.performance && performance.now) ? performance.now() : 0;
   if(!newFormKey) newFormKey = genFormKey();
   var data = {
     dept:document.getElementById('nDept').value, tool:document.getElementById('nTool').value,
@@ -2285,8 +2902,20 @@ function submitNew(ev){
         closeModal('rmNewOverlay');
         var nf = document.getElementById('rmNewForm'); if(nf) nf.reset();
       }
-      invalidateAll();                       /* NO003-D：提交后立即取最新数据（不吃旧快照） */
-      refreshNow(true);
+      /* NO006-FINAL R2 性能：服务端返回该行 DTO → 本地插入并重绘（不再全量 rmInit） */
+      if(res.row && state.allRows && (res.id || res.row.id)){
+        var rid = res.id || res.row.id;
+        if(!getRowById(rid)) state.allRows.push(res.row);
+        state.allStats = computeStats(state.allRows);
+        state.loadedAt = Date.now();
+        if(state.tab === 'list' || state.tab === 'mine'){ renderList(); }
+        else { invalidateAll(); refreshNow(true); }
+        rmPerf('submit_request', perfT0, { local_row: true, duplicate: !!res.duplicate });
+      } else {
+        invalidateAll();                       /* NO003-D：提交后立即取最新数据（不吃旧快照） */
+        refreshNow(true);
+        rmPerf('submit_request', perfT0, { fallback_refresh: true });
+      }
     } else {
       var err = (res && res.error) || '提交失败';
       if(formSeq === state.formSeq) rejectMsg(err, '提交');
@@ -2439,6 +3068,10 @@ function submitAdmin(ev){
     var pst = document.getElementById('admPublicStatus'); payload.public_status = pst ? pst.value : '';
   }
   if(adminOp==='special_hold') payload.on = !(adminRequest && (adminRequest.special_hold===true || adminRequest.special_hold==='TRUE'));
+  /* NO006-FINAL R2：状态迁移携带乐观并发 expected_status（旧服务端会忽略该字段，保持兼容） */
+  if(adminOp==='transition' || adminOp==='accept' || adminOp==='need_info' || adminOp==='reject' || adminOp==='reopen'){
+    payload.expected_status = (adminRequest && adminRequest.status) ? String(adminRequest.status) : '';
+  }
   var publishNote = false;
   if(adminOp==='transition'){
     var to = document.getElementById('admTo').value;
@@ -2462,6 +3095,14 @@ function submitAdmin(ev){
       if(publishNote){
         openNoteModal({ tool:reqSnap.tool, version:payload.release_version||'', request_id:targetId,
           public_summary:reqSnap.public_summary||'' });
+      } else if(res.row && state.allRows){
+        /* NO006-FINAL R2 性能：用服务端返回行局部更新（行状态セル + 統計；詳細が開いていれば進捗のみ再読込） */
+        updateStateRow(res.row);
+        renderStats(state.allRows, state.allStats || computeStats(state.allRows));
+        setBadges(state.allRows);
+        if(getRowById(targetId)) paintRowStatusCell(targetId, getRowById(targetId));
+        var detailOpen = (state.currentDetailId === targetId || state.inlineId === targetId);
+        if(detailOpen) openDetail(targetId, getRowById(targetId) || res.row);
       } else {
         invalidateAll();
         var reopen = (state.currentDetailId === targetId);      /* 只重开「仍然打开的那个」 */
@@ -2904,6 +3545,8 @@ function bindCommonEvents(){
   document.getElementById('rmAttachForm').addEventListener('submit', submitAttach);
   document.getElementById('rmCommentForm').addEventListener('submit', submitComment);
   document.getElementById('rmAdminForm').addEventListener('submit', submitAdmin);
+  var stForm = document.getElementById('rmStatusForm');
+  if(stForm) stForm.addEventListener('submit', confirmRowStatusModal);
   document.getElementById('rmNoteForm').addEventListener('submit', submitNote);
   var loginForm = document.getElementById('rmLoginForm');
   if(loginForm) loginForm.addEventListener('submit', submitGasLogin);
@@ -2913,9 +3556,9 @@ function bindCommonEvents(){
     b.addEventListener('click', function(){ closeModal(b.getAttribute('data-close')); });
   });
   Array.prototype.forEach.call(document.querySelectorAll('.rm-overlay'), function(o){
-    o.addEventListener('click', function(ev){ if(ev.target===o) o.hidden=true; });
+    o.addEventListener('click', function(ev){ if(ev.target===o) closeModal(o.id); });
   });
-  document.addEventListener('keydown', function(ev){ if(ev.key==='Escape'){ document.querySelectorAll('.rm-overlay').forEach(function(o){o.hidden=true;}); } });
+  document.addEventListener('keydown', function(ev){ if(ev.key==='Escape'){ document.querySelectorAll('.rm-overlay').forEach(function(o){ if(!o.hidden) closeModal(o.id); }); } });
   ['fDept','fTool','fType','fStatus'].forEach(function(id){
     document.getElementById(id).addEventListener('change', readFilter);
   });

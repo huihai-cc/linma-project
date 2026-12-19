@@ -224,6 +224,26 @@
   </div>
 </div>
 
+<!-- ===== 列表内状態変更の理由入力 Modal（NO006-FINAL R2） ===== -->
+<div class="rm-overlay" id="rmStatusOverlay" hidden>
+  <div class="rm-modal rm-modal-form" role="dialog" aria-modal="true" aria-labelledby="rmStatusTitle">
+    <div class="rm-modal-head"><span id="rmStatusTitle">状態変更の理由</span>
+      <button type="button" class="rm-modal-x" data-close="rmStatusOverlay" aria-label="关闭">✕</button></div>
+    <div class="rm-modal-body">
+      <form id="rmStatusForm" novalidate>
+        <div class="rm-form-note" id="rmStatusText"></div>
+        <label class="rm-field"><span class="rm-field-label">変更理由 / メモ <em>*</em></span>
+          <textarea id="rmStatusReason" class="rm-input" rows="3" maxlength="1000" placeholder="状態変更の理由（必須・最大1000文字）" required></textarea></label>
+        <div class="rm-status-msg" id="rmStatusMsg" role="alert"></div>
+        <div class="rm-form-actions">
+          <button type="button" class="rm-btn rm-btn-ghost" data-close="rmStatusOverlay">キャンセル</button>
+          <button type="submit" class="rm-btn rm-btn-primary" id="rmStatusOk">変更を保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
 <!-- ===== 更新公告 Modal（管理员） ===== -->
 <div class="rm-overlay" id="rmNoteOverlay" hidden>
   <div class="rm-modal rm-modal-form" role="dialog" aria-modal="true" aria-labelledby="rmNoteTitle">
