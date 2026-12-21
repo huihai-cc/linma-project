@@ -845,6 +845,177 @@ function _scUnifiedText(rows){
     return rows.map(row => row.map(cell => String(cell ?? '').trim()).join(' ')).join(' ');
 }
 
+// ===== ダウンロードデータ 表頭互換アダプタ（旧 Line 形式 / 新 Ad group 形式 BulkSheet）=====
+// 新形式の BulkSheet は 1 行目=人間向け表頭、2 行目=machine key、3 行目=説明・定義、4 行目以降=データ。
+// 旧形式は人間向け表頭の次が説明行（machine key 行なし）、その次からデータ。
+// 対応表は実ファイルで「人間表頭」と「machine key」の両方を確認できた同義列のみ（推測なし）。
+// 読み取り時に旧来の内部キーへ読み替えるだけで、元の Workbook は変更しない。
+const DL_V2_HEADER_MAP = {
+    'Ad group ID':                 { canonical:'Line ID',             machine:'adGroupId' },
+    'Advertiser account ID*':      { canonical:'Advertiser ID*',      machine:'advertiserAccountId' },
+    'Advertiser account name':     { canonical:'Advertiser name',     machine:'advertiserAccountName' },
+    'Campaign ID*':                { canonical:'Order ID*',           machine:'campaignId' },
+    'Ad group type*':              { canonical:'Line type*',          machine:'adGroupType' },
+    'Ad group name*':              { canonical:'Line name*',          machine:'adGroupName' },
+    'Ad group external ID':        { canonical:'External ID',         machine:'externalId' },
+    'Ad group start date':         { canonical:'Line start date',     machine:'adGroupStartDate' },
+    'Ad group end date':           { canonical:'Line end date',       machine:'adGroupEndDate' },
+    'Ad group language targeting': { canonical:'Language targeting',  machine:'languageTargeting' },
+    'Ad group budget amount':      { canonical:'Line item budget',    machine:'budgetAmount' },
+    // CREATIVE ASSOCIATIONS（Line name 相当は * なしの Ad group name）
+    'Ad group name':               { canonical:'Line name',           machine:'adGroupName' },
+};
+// 新表頭の対応先となる旧内部キー（新表頭と旧表頭が同居し値が食い違う場合は衝突として検出する）
+const DL_V2_CANONICAL_TARGETS = [...new Set(Object.values(DL_V2_HEADER_MAP).map(x => x.canonical))];
+// 新形式で追加されたが旧来の比較ルールに相当列が無い項目（値があれば「未対応・要確認」として表示）
+const DL_V2_UNMAPPED_KNOWN = [
+    'Location group names including - (READ ONLY)',
+    'Location group names excluding - (READ ONLY)',
+    'Streaming TV app blocking group names - (READ ONLY)',
+    'Mobile app group names - (READ ONLY)',
+    'Domain group names - (READ ONLY)',
+    'Audio feed type',
+];
+
+function _dlHeaderText(v){
+    return String(v === null || v === undefined ? '' : v).replace(/\u00a0/g, ' ').trim();
+}
+
+// 新形式ヘッダー（人間表頭 + machine key 行）の厳格検出。該当しなければ null。
+function _dlDetectV2HeaderPlan(rows){
+    if(!Array.isArray(rows) || rows.length < 3) return null;
+    const maxR = Math.min(9, rows.length - 2);
+    for(let r = 0; r <= maxR; r++){
+        const headerRow = rows[r] || [];
+        const machineRow = rows[r+1] || [];
+        const mapped = [];
+        for(let c = 0; c < headerRow.length; c++){
+            const h = _dlHeaderText(headerRow[c]);
+            const def = DL_V2_HEADER_MAP[h];
+            if(!def) continue;
+            mapped.push({ index:c, header:h, canonical:def.canonical, machineKey:def.machine,
+                          actualMachine:_dlHeaderText(machineRow[c]) });
+        }
+        if(mapped.length < 3) continue;
+        if(!mapped.some(x => x.canonical === 'Line name*' || x.canonical === 'Line name')) continue;
+        // machine key 行の全対応列が一致したときだけ新形式とみなす（1列でも不一致なら不採用）
+        if(!mapped.every(x => x.actualMachine === x.machineKey)) continue;
+        return {
+            format:'bulk_v2',
+            headerRowIndex:r,
+            machineRowIndex:r+1,
+            descriptionRowIndex:r+2,
+            dataStartIndex:r+3,
+            headerRow,
+            mapped,
+        };
+    }
+    return null;
+}
+
+function _dlPlanHeaders(plan){
+    // 新形式の表頭を旧来の内部キーへ読み替えた配列（未対応列は元の表頭のまま）
+    return (plan.headerRow || []).map(h => {
+        const text = _dlHeaderText(h);
+        const def = DL_V2_HEADER_MAP[text];
+        return def ? def.canonical : text;
+    });
+}
+
+// 新形式の 1 データ行を旧来の内部キー中心のオブジェクトへ変換する。
+// 元の値・元の表頭・列位置は __ADAPTER__ に保持し、元の Workbook 自体は変更しない。
+function _dlV2RowObject(plan, rawRow, sheetName, rowIndex){
+    const obj = {};
+    const headers = plan.headerRow || [];
+    const byCanonical = Object.create(null);
+    for(let c = 0; c < headers.length; c++){
+        const header = _dlHeaderText(headers[c]);
+        if(!header) continue;
+        const value = rawRow && rawRow[c] !== undefined && rawRow[c] !== null
+            ? String(rawRow[c]).trim() : '';
+        const def = DL_V2_HEADER_MAP[header];
+        const canonicalTarget = def ? def.canonical
+            : (DL_V2_CANONICAL_TARGETS.includes(header) ? header : null);
+        if(canonicalTarget){
+            (byCanonical[canonicalTarget] = byCanonical[canonicalTarget] || []).push({ header, index:c, value });
+            continue;
+        }
+        obj[header] = value;   // 名称が変わっていない既存列は旧来と同じキーで保持
+    }
+    const conflicts = [];
+    Object.keys(byCanonical).forEach(key => {
+        const list = byCanonical[key];
+        if(list.length === 1){ obj[key] = list[0].value; return; }
+        const nonEmpty = list.filter(s => s.value !== '');
+        const distinct = [...new Set(nonEmpty.map(s => s.value))];
+        if(distinct.length <= 1){
+            obj[key] = nonEmpty.length ? nonEmpty[0].value : '';
+            return;
+        }
+        // 同義列に異なる値がある場合は黙って上書きせず、両方の値を明示した衝突値にする
+        obj[key] = '（同義列表頭の値が不一致: ' + list.map(s => s.header + '=' + s.value).join(' / ') + '）';
+        conflicts.push({ key, sources:list.map(s => ({ header:s.header, col:s.index+1, value:s.value })) });
+    });
+    const original = {};
+    const unmapped = [];
+    for(let c = 0; c < headers.length; c++){
+        const header = _dlHeaderText(headers[c]);
+        if(!header) continue;
+        const value = rawRow && rawRow[c] !== undefined && rawRow[c] !== null ? String(rawRow[c]).trim() : '';
+        if(!(header in original)) original[header] = value;
+        if(DL_V2_UNMAPPED_KNOWN.includes(header)) unmapped.push({ header, col:c+1, value });
+    }
+    const columns = {};
+    plan.mapped.forEach(x => {
+        columns[x.canonical] = { header:x.header, col:x.index+1, machineKey:x.machineKey };
+    });
+    obj.__ADAPTER__ = {
+        format:'bulk_v2',
+        sheetName,
+        headerRow:plan.headerRowIndex + 1,
+        rowNumber:rowIndex + 1,
+        columns,
+        original,
+        unmapped,
+        conflicts,
+    };
+    return obj;
+}
+
+// 新形式の未対応（比較ルール未登録）項目・同義列冲突のうち値を伴うものを警告へ変換する
+function _dlAdapterWarnings(dRow){
+    const ad = dRow && dRow.__ADAPTER__;
+    if(!ad || ad.format !== 'bulk_v2') return [];
+    const warnings = [];
+    (ad.unmapped || []).forEach(u => {
+        if(!hasMeaningfulDownloadValue(u.header, u.value)) return;
+        warnings.push({
+            side:'download',
+            field:u.header,
+            label:u.header,
+            value:String(u.value),
+            reason:'新形式の項目で比較ルール未登録（' + (ad.sheetName || '') + ' ' + u.col + '列目）',
+        });
+    });
+    (ad.conflicts || []).forEach(c => {
+        warnings.push({
+            side:'download',
+            field:c.key,
+            label:c.key,
+            value:c.sources.map(s => s.header + '=' + s.value).join(' / '),
+            reason:'同義列（旧表頭と新表頭）に異なる値があるため自動採用していません',
+        });
+    });
+    return warnings;
+}
+
+// 設定表の LI 名に含まれる改行以降（旧名メモ等）を照合用キーから除く。
+// 表示・出力の __LI_NAME__ 自体は変更しない。
+function _dspLiNameKey(name){
+    return String(name === null || name === undefined ? '' : name)
+        .replace(/\r\n?/g, '\n').split('\n')[0].trim();
+}
+
 function _scUnifiedHeaderEvidence(wb){
     const settingSheets = [];
     const settingHeaders = [];
@@ -876,16 +1047,30 @@ function _scUnifiedHeaderEvidence(wb){
         const upperName = sheetText.toUpperCase();
         if(upperName.includes('DISPLAY LINE ITEMS') || upperName.includes('VIDEO LINE ITEMS')){
             downloadSheets.push(sheetName);
-            rows.forEach((row, rowIndex) => {
-                const rowText = row.map(cell => String(cell ?? '').trim()).join(' ');
-                if(/line name/i.test(rowText)){
-                    const supportCount = SC_UNIFIED_DOWNLOAD_SUPPORT
-                        .filter(keyword => rowText.toLowerCase().includes(keyword.toLowerCase())).length;
-                    if(supportCount >= 1){
-                        downloadHeaders.push({sheetName, rowIndex, supportCount});
-                    }
+            // 新形式（Ad group 表頭 + machine key 行の一致）を先に判定する
+            const v2Plan = _dlDetectV2HeaderPlan(rows);
+            if(v2Plan){
+                const canonicalText = _dlPlanHeaders(v2Plan).join(' ');
+                const supportCount = SC_UNIFIED_DOWNLOAD_SUPPORT
+                    .filter(keyword => canonicalText.toLowerCase().includes(keyword.toLowerCase())).length;
+                if(supportCount >= 1){
+                    downloadHeaders.push({
+                        sheetName, rowIndex:v2Plan.headerRowIndex, supportCount, format:'bulk_v2',
+                        mappedCount:v2Plan.mapped.length,
+                    });
                 }
-            });
+            } else {
+                rows.forEach((row, rowIndex) => {
+                    const rowText = row.map(cell => String(cell ?? '').trim()).join(' ');
+                    if(/line name/i.test(rowText)){
+                        const supportCount = SC_UNIFIED_DOWNLOAD_SUPPORT
+                            .filter(keyword => rowText.toLowerCase().includes(keyword.toLowerCase())).length;
+                        if(supportCount >= 1){
+                            downloadHeaders.push({sheetName, rowIndex, supportCount, format:'legacy'});
+                        }
+                    }
+                });
+            }
         }
     });
 
@@ -934,13 +1119,20 @@ function _scUnifiedProbeDownload(wb, fileName){
     ];
     const hits = [];
     const errors = [];
+    const counts = {};
     probes.forEach(([name, fn]) => {
         const result = _scUnifiedProbe(fn);
         if(!result.ok){ errors.push(`${name}: ${result.error.message || result.error}`); return; }
         const files = result.value && Array.isArray(result.value.files) ? result.value.files : [];
-        if(files.some(file => file && file.sheet && file.sheet !== '（未発見）')) hits.push(name);
+        // Sheet が見つかっただけでは readable にしない。実データ行（業務レコード）数で判定する。
+        const count = files.reduce((sum, file) => {
+            const n = file ? Number(file.liCount) : 0;
+            return sum + (Number.isFinite(n) ? n : 0);
+        }, 0);
+        counts[name] = count;
+        if(count > 0) hits.push(name);
     });
-    return {readable:hits.length > 0, hits, errors};
+    return {readable:hits.length > 0, hits, errors, counts};
 }
 
 function classifyAmazonUploadFile(file, wb, readError){
@@ -980,7 +1172,8 @@ function classifyAmazonUploadFile(file, wb, readError){
     base.download = {
         high:downloadHigh,
         readable:downloadProbe.readable,
-        evidence:structure.download.headers.map(e => `${e.sheetName} / header ${e.supportCount} signals`),
+        evidence:structure.download.headers.map(e =>
+            `${e.sheetName} / header ${e.supportCount} signals${e.format === 'bulk_v2' ? '（新形式 Ad group 表頭）' : ''}`),
         probe:downloadProbe,
     };
 
@@ -999,7 +1192,7 @@ function classifyAmazonUploadFile(file, wb, readError){
         const reasons = [];
         if(!structure.setting.strong && !structure.download.strong) reasons.push('設定表/SDFの強いSheet・Headerがありません');
         if(structure.setting.strong && !settingProbe.readable) reasons.push('既存設定表parserで有効な行を読めません');
-        if(structure.download.strong && !downloadProbe.readable) reasons.push('既存ダウンロードparserで有効なSDF Sheetを読めません');
+        if(structure.download.strong && !downloadProbe.readable) reasons.push('ダウンロード表頭は認識できましたが有効なデータ行がありません（空テンプレート等）');
         base.reason = `${name}: 自動役割判定不可（${reasons.join('、') || '証拠不足'}）。`;
     }
     return base;
@@ -4039,9 +4232,12 @@ function readDownloadDataVideoMulti(wbsD){
         for(const sname of wb.SheetNames){
             const ws = wb.Sheets[sname];
             if(!ws || !ws['!ref']) continue;
-            const rows = XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false}).slice(0,30);
-            for(let i=0; i<rows.length; i++){
-                const rowStr = rows[i].join(' ');
+            const fullRows = XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false});
+            // 新形式（Ad group 表頭 + machine key 行）は旧キーへ読み替えた表頭行で採点する
+            const v2Plan = _dlDetectV2HeaderPlan(fullRows);
+            const scanRows = v2Plan ? [_dlPlanHeaders(v2Plan)] : fullRows.slice(0,30);
+            for(let i=0; i<scanRows.length; i++){
+                const rowStr = scanRows[i].join(' ');
                 let score = 0;
                 if(rowStr.includes('Line name'))              score += 5;
                 if(rowStr.includes('Video Ad Content Type'))  score += 8;
@@ -4055,7 +4251,7 @@ function readDownloadDataVideoMulti(wbsD){
                 if(score > bestScore){
                     bestScore = score;
                     targetSheet = sname;
-                    targetHeaderRow = i;
+                    targetHeaderRow = v2Plan ? v2Plan.headerRowIndex : i;
                 }
             }
         }
@@ -4067,7 +4263,11 @@ function readDownloadDataVideoMulti(wbsD){
 
         const ws = wb.Sheets[targetSheet];
         const allRows = XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false});
-        const headers = allRows[targetHeaderRow].map(h => String(h).trim());
+        const v2Plan = _dlDetectV2HeaderPlan(allRows);
+        const isV2 = !!(v2Plan && v2Plan.headerRowIndex === targetHeaderRow);
+        const headers = isV2 ? _dlPlanHeaders(v2Plan)
+            : allRows[targetHeaderRow].map(h => String(h).trim());
+        const dataStartRow = isV2 ? v2Plan.dataStartIndex : targetHeaderRow + 1;
         const liColIdx = headers.findIndex(h => h.toLowerCase().includes('line name'));
         const orderColIdx = headers.findIndex(h =>
             h.toLowerCase().includes('order name') || h === 'Order name - (READ ONLY)');
@@ -4081,15 +4281,19 @@ function readDownloadDataVideoMulti(wbsD){
         const fileLis = [];
         let fileIoName = '';
 
-        for(let i=targetHeaderRow+1; i<allRows.length; i++){
+        for(let i=dataStartRow; i<allRows.length; i++){
             const row = allRows[i];
             const liName = row[liColIdx] ? String(row[liColIdx]).trim() : '';
             if(!liName || junkPattern.test(liName)) continue;
 
             const obj = { __LI_NAME__: liName };
-            headers.forEach((h,idx) => {
-                if(h) obj[h] = row[idx] !== undefined ? String(row[idx]).trim() : '';
-            });
+            if(isV2){
+                Object.assign(obj, _dlV2RowObject(v2Plan, row, targetSheet, i));
+            } else {
+                headers.forEach((h,idx) => {
+                    if(h) obj[h] = row[idx] !== undefined ? String(row[idx]).trim() : '';
+                });
+            }
 
             if(orderColIdx !== -1){
                 const orderVal = String(row[orderColIdx] || '').trim();
@@ -4993,7 +5197,7 @@ function _orderMatches(settingIo, downloadIo){
     return _orderMatchLevel(settingIo, downloadIo) > 0;
 }
 function _liNameFuzzy(a, b){
-    const nl = String(a || '').toLowerCase(), ll = String(b || '').toLowerCase();
+    const nl = _dspLiNameKey(a).toLowerCase(), ll = _dspLiNameKey(b).toLowerCase();
     if(!nl || !ll) return false;
     return nl === ll ||
         (nl.includes(ll) && ll.length / nl.length > 0.7) ||
@@ -5161,8 +5365,8 @@ function _buildLiResolution(settingData, dlRows, orderResolution){
         // ① 同名（完全一致）
         const exactOf = new Map();     // sRow -> [ダウンロード行]
         g.rows.forEach(sRow => {
-            const name = String(sRow.__LI_NAME__ || '');
-            exactOf.set(sRow, g.dl.filter(x => x.name === name));
+            const name = _dspLiNameKey(sRow.__LI_NAME__ || '');
+            exactOf.set(sRow, g.dl.filter(x => _dspLiNameKey(x.name) === name));
         });
         const exactClaims = new Map(); // ダウンロード行 -> [設定行]
         g.rows.forEach(sRow => {
@@ -5191,7 +5395,7 @@ function _buildLiResolution(settingData, dlRows, orderResolution){
         const restDl = g.dl.filter(x => !used.has(x.row));
         const fuzzyOf = new Map();
         rest.forEach(sRow => {
-            const name = String(sRow.__LI_NAME__ || '');
+            const name = _dspLiNameKey(sRow.__LI_NAME__ || '');
             fuzzyOf.set(sRow, restDl.filter(x => _liNameFuzzy(x.name, name)));
         });
         // NO006-FIX3e: 候補関係は、設定側が 1 件に絞れていない行の分も含めてダウンロード側で数える。
@@ -5205,10 +5409,10 @@ function _buildLiResolution(settingData, dlRows, orderResolution){
             });
         });
         rest.forEach(sRow => {
-            const name = String(sRow.__LI_NAME__ || '');
+            const name = _dspLiNameKey(sRow.__LI_NAME__ || '');
             const c = fuzzyOf.get(sRow);
             if(c.length === 0){
-                const elsewhere = dlRows.filter(x => x.name === name && dlOrderOf(x) !== target);
+                const elsewhere = dlRows.filter(x => _dspLiNameKey(x.name) === name && dlOrderOf(x) !== target);
                 if(elsewhere.length){
                     done.set(sRow, { dRow:null, ambiguous:true,
                         note:`同名 LI は別 Order（${[...new Set(elsewhere.map(dlOrderOf))].join(' / ')}）にのみ存在します（設定側の親: ${target}）` });
@@ -5265,7 +5469,7 @@ function _resolveDownloadRow(liName, ioName, downloadMap, downloadRows, orderRes
     if(!dlRows.length && downloadMap){
         Object.keys(downloadMap).forEach(n => dlRows.push({ name:n, row:downloadMap[n] }));
     }
-    const sameName = dlRows.filter(x => x.name === liName);
+    const sameName = dlRows.filter(x => _dspLiNameKey(x.name) === _dspLiNameKey(liName));
 
     // ⓪ 設定側の親 Order が読み取れない場合は、LI 名が一意でも所属を確定しない。
     //    （2026-11-28 NO002-FIX3: 名前だけの一致は「同じ名前の別 Order」を排除できない）
@@ -5505,7 +5709,7 @@ function matchAndCompareVideo(settingData, downloadMap, system, downloadRows){
 
         const PG_SKIP_KEYS = ['Location targeting 1 of 2', 'Pacing profile', 'Maximum average CPM'];
         // ★ 双向フィールドカバレッジ監査（設定表側＋ダウンロード側）
-        const coverageWarningsForLI = auditVideoFieldCoverage(sRow, dRow || {});
+        const coverageWarningsForLI = auditVideoFieldCoverage(sRow, dRow || {}).concat(_dlAdapterWarnings(dRow || null));
         if(coverageWarningsForLI.length > 0){
             console.warn('[Coverage] LI=' + sRow.__LI_NAME__ + ' 未カバー項目=' + coverageWarningsForLI.length + '件 ' + coverageWarningsForLI.map(w => w.side + ':' + w.field).join(', '));
         }
@@ -5656,6 +5860,7 @@ function matchAndCompareDSPVideo(settingData, downloadMap, system, downloadRows)
             return map[key] === undefined ? '' : String(map[key] || '');
         };
 
+        const adapterWarnings = _dlAdapterWarnings(dRow || null);
         const colResults = DL_COLUMNS_DSP_VIDEO.filter(col => !isAmazonQcExcludedColumn(col)).map(col => {
             const dVal = dGet(col.key);
             const sVal = sGet(col.key);
@@ -5696,8 +5901,8 @@ function matchAndCompareDSPVideo(settingData, downloadMap, system, downloadRows)
             __domain_note__: sRow.__domain_note__ || '',
             __video_position_note__: sRow.__video_position_note__ || '',
             __daypart_diff__: sRow.__daypart_diff__ || '',
-            coverageWarnings: [],
-            needsReview: colResults.some(col => col.status === 'review'),
+            coverageWarnings: adapterWarnings,
+            needsReview: adapterWarnings.length > 0 || colResults.some(col => col.status === 'review'),
         });
     }
     return results;
@@ -6019,7 +6224,7 @@ function readCreativeSettingDataMulti(wbsS, caseMode, settingLiNames){
     const unrelated = /説明|注意|サンプル|sample|template|テンプレート|選択項目/i;
     let additionHeaderFound = false;
     const liNameSet = (settingLiNames && settingLiNames.length)
-        ? new Set(settingLiNames.map(n => normalizeCreativeName(n)))
+        ? new Set(settingLiNames.flatMap(n => [normalizeCreativeName(n), normalizeCreativeName(_dspLiNameKey(n))]))
         : null;
 
     wbsS.forEach(({wb,fileName})=>{
@@ -6143,10 +6348,14 @@ function readCreativeSettingDataMulti(wbsS, caseMode, settingLiNames){
 
 function _creativeDownloadHeaderInfo(rows){
     let best = null;
+    const v2Plan = _dlDetectV2HeaderPlan(rows);
+    const v2Headers = v2Plan ? _dlPlanHeaders(v2Plan) : null;
     for(let r=0; r<Math.min(rows.length,80); r++){
+        const isV2Row = !!(v2Plan && r === v2Plan.headerRowIndex);
         const cols = {};
         rows[r].forEach((v,c)=>{
-            const h = _normalizeCreativeHeader(v);
+            const headerValue = isV2Row ? v2Headers[c] : v;
+            const h = _normalizeCreativeHeader(headerValue);
             if(h==='linename' && cols.liName===undefined) cols.liName=c;
             if(h==='creativename' && cols.creativeName===undefined) cols.creativeName=c;
             if(h==='startdate' && cols.startDate===undefined) cols.startDate=c;
@@ -6156,7 +6365,9 @@ function _creativeDownloadHeaderInfo(rows){
         const missing = ['liName','creativeName','startDate','endDate','activeStatus']
             .filter(k=>cols[k]===undefined);
         const score = 5-missing.length;
-        if(!best || score>best.score) best={rowIdx:r,cols,missing,score,complete:missing.length===0};
+        if(!best || score>best.score) best={rowIdx:r,cols,missing,score,complete:missing.length===0,
+            format: isV2Row ? 'bulk_v2' : 'legacy',
+            dataStartRow: isV2Row ? v2Plan.dataStartIndex : r+1};
     }
     return best;
 }
@@ -6211,8 +6422,9 @@ function readCreativeDownloadDataMulti(wbsD){
         complete.sort((a,b)=>b.score-a.score || b.index-a.index);
         const target=complete[0];
         const {cols,rowIdx}=target.header;
+        const dataStartRow = Number.isInteger(target.header.dataStartRow) ? target.header.dataStartRow : rowIdx+1;
         let count=0;
-        for(let r=rowIdx+1; r<target.sheetRows.length; r++){
+        for(let r=dataStartRow; r<target.sheetRows.length; r++){
             const row=target.sheetRows[r];
             const liName=normalizeCreativeName(row[cols.liName]);
             const creativeName=normalizeCreativeName(row[cols.creativeName]);
@@ -6302,12 +6514,17 @@ function compareCreativeData(settingData,downloadData,liSettingRows,caseMode,liD
     (liSettingRows||[]).forEach(row=>{
         const key=normalizeCreativeName(row.__LI_NAME__);
         if(key && !liMap.has(key)) liMap.set(key,row);
+        // 設定表LI名の改行以降（旧名メモ）を除いた照合キーでも引けるようにする
+        const firstKey=normalizeCreativeName(_dspLiNameKey(row.__LI_NAME__));
+        if(firstKey && !liMap.has(firstKey)) liMap.set(firstKey,row);
     });
     // ダウンロード側LI map：CR日時が空白のとき「LIに準ずる」継承解析に使用する
     const dlLiMap=new Map();
     Object.entries(liDownloadMap||{}).forEach(([name,row])=>{
         const key=normalizeCreativeName(name);
         if(key && !dlLiMap.has(key)) dlLiMap.set(key,row);
+        const firstKey=normalizeCreativeName(_dspLiNameKey(name));
+        if(firstKey && !dlLiMap.has(firstKey)) dlLiMap.set(firstKey,row);
     });
 
     const downloadMap=new Map();
@@ -6766,23 +6983,33 @@ function _collectAmazonVideoDownloadEvidence(wbsD){
         for(const sname of wb.SheetNames){
             const ws = wb.Sheets[sname];
             if(!ws || !ws['!ref']) continue;
-            const rows = XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false}).slice(0,40);
             const nameU = String(sname).toUpperCase();
             const isDisplaySheet = nameU.includes('DISPLAY LINE ITEMS');
             const isVideoSheet = nameU.includes('VIDEO LINE ITEMS');
             if(!isDisplaySheet && !isVideoSheet) continue;
 
-            let headerRow = -1;
-            for(let i=0; i<rows.length; i++){
-                const rowText = rows[i].join(' ').toLowerCase();
-                if(rowText.includes('line name') &&
-                   (rowText.includes('line type') || rowText.includes('supply source'))){
-                    headerRow = i;
-                    break;
+            const fullRows = XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false});
+            const v2Plan = _dlDetectV2HeaderPlan(fullRows);
+            let rows, headerRow = -1, headers, dataStart;
+            if(v2Plan){
+                rows = fullRows;
+                headerRow = v2Plan.headerRowIndex;
+                headers = _dlPlanHeaders(v2Plan);
+                dataStart = v2Plan.dataStartIndex;
+            } else {
+                rows = fullRows.slice(0,40);
+                for(let i=0; i<rows.length; i++){
+                    const rowText = rows[i].join(' ').toLowerCase();
+                    if(rowText.includes('line name') &&
+                       (rowText.includes('line type') || rowText.includes('supply source'))){
+                        headerRow = i;
+                        break;
+                    }
                 }
+                if(headerRow === -1) continue;
+                headers = rows[headerRow];
+                dataStart = headerRow + 1;
             }
-            if(headerRow === -1) continue;
-            const headers = rows[headerRow];
             const colOf = keyword => headers.findIndex(h =>
                 String(h ?? '').toLowerCase().includes(keyword));
             const col = {
@@ -6794,7 +7021,7 @@ function _collectAmazonVideoDownloadEvidence(wbsD){
                 order: colOf('order name'),
             };
             if(col.li === -1) continue;
-            for(let i=headerRow+1; i<rows.length; i++){
+            for(let i=dataStart; i<rows.length; i++){
                 const row = rows[i];
                 const liName = String(row[col.li] || '').trim();
                 if(!liName || _detectJunk.test(liName)) continue;
@@ -6875,27 +7102,33 @@ function detectDownloadSystemAuto(wbsD, wbsS){
         for(const sname of wb.SheetNames){
             const ws = wb.Sheets[sname];
             if(!ws || !ws['!ref']) continue;
-            const rows = XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false}).slice(0,40);
             const nameU = sname.toUpperCase();
             const isDisplaySheet = nameU.includes('DISPLAY LINE ITEMS');
             const isVideoSheet   = nameU.includes('VIDEO LINE ITEMS');
 
-            // ヘッダー行検出（Line name を含む行）
-            let headerRow = -1;
-            for(let i=0; i<rows.length; i++){
-                const rs = rows[i].join(' ');
-                if(rs.includes('Line name') && (rs.includes('Line type') || rs.includes('Supply source'))){
-                    headerRow = i; break;
+            const fullRows = XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false});
+            const v2Plan = _dlDetectV2HeaderPlan(fullRows);
+            let rows, headerRow = -1, headers, dataStart;
+            if(v2Plan){
+                rows = fullRows;
+                headerRow = v2Plan.headerRowIndex;
+                headers = _dlPlanHeaders(v2Plan);
+                dataStart = v2Plan.dataStartIndex;
+            } else {
+                rows = fullRows.slice(0,40);
+                // ヘッダー行検出（旧形式: Line name を含む行）
+                for(let i=0; i<rows.length; i++){
+                    const rs = rows[i].join(' ');
+                    if(rs.includes('Line name') && (rs.includes('Line type') || rs.includes('Supply source'))){
+                        headerRow = i; break;
+                    }
                 }
-            }
-            if(headerRow === -1){
-                // ヘッダー未検出でもシート名だけで判定できる場合
-                if(isDisplaySheet) { found.display = true; signals.dsp += 1; }
-                else if(isVideoSheet) { found.video = true; }
-                continue;
+                // 実表頭が確認できない場合は Sheet 名だけで有効扱いにしない
+                if(headerRow === -1) continue;
+                headers = rows[headerRow];
+                dataStart = headerRow + 1;
             }
 
-            const headers = rows[headerRow];
             const colOf = (kw) => headers.findIndex(h => String(h).toLowerCase().includes(kw));
             const col = {
                 li:         colOf('line name'),
@@ -6907,7 +7140,7 @@ function detectDownloadSystemAuto(wbsD, wbsS){
             };
             if(col.li === -1) continue;
 
-            for(let i=headerRow+1; i<rows.length; i++){
+            for(let i=dataStart; i<rows.length; i++){
                 const row = rows[i];
                 const liName = row[col.li] ? String(row[col.li]).trim() : '';
                 if(!liName || _detectJunk.test(liName)) continue;
@@ -7174,7 +7407,7 @@ function checkAmazon(wbsS, wbsD, system, caseMode){
             ? matchAndCompareDSPVideo(allSettingData, downloadData.liMap, system, downloadData.liRows)
             : (system === 'amazon_pva' || system === 'amazon_ott')
                 ? matchAndCompareVideo(allSettingData, downloadData.liMap, system, downloadData.liRows)
-                : matchAndCompareDSP(allSettingData, downloadData.liMap, system));
+                : matchAndCompareDSP(allSettingData, downloadData.liMap, system, downloadData.liRows));
 
     return {
         system,
@@ -7196,6 +7429,7 @@ function checkAmazon(wbsS, wbsD, system, caseMode){
 // ===== 複数ダウンロードデータ読み込み（IO名紐付け） =====
 function readDownloadDataDSPMulti(wbsD){
     const liMap = {};
+    const liRows = {};
     const files = [];
     const ioDownloadMap = {}; // IO名 → LI名配列
 
@@ -7204,9 +7438,11 @@ function readDownloadDataDSPMulti(wbsD){
         for(const sname of wb.SheetNames){
             const ws = wb.Sheets[sname];
             if(!ws || !ws['!ref']) continue;
-            const rows = XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false}).slice(0,30);
-            for(let i=0; i<rows.length; i++){
-                const rowStr = rows[i].join(' ');
+            const fullRows = XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false});
+            const v2Plan = _dlDetectV2HeaderPlan(fullRows);
+            const scanRows = v2Plan ? [_dlPlanHeaders(v2Plan)] : fullRows.slice(0,30);
+            for(let i=0; i<scanRows.length; i++){
+                const rowStr = scanRows[i].join(' ');
                 let score = 0;
                 if(rowStr.includes('Line name'))          score+=5;
                 if(rowStr.includes('Line type'))          score+=4;
@@ -7217,7 +7453,7 @@ function readDownloadDataDSPMulti(wbsD){
                 if(rowStr.includes('Awareness'))           score-=10;
                 if(rowStr.includes('Consideration'))       score-=10;
                 if(sname.includes('DISPLAY LINE ITEMS'))   score+=10;
-                if(score>bestScore){ bestScore=score; targetSheet=sname; targetHeaderRow=i; }
+                if(score>bestScore){ bestScore=score; targetSheet=sname; targetHeaderRow=v2Plan?v2Plan.headerRowIndex:i; }
             }
         }
 
@@ -7228,7 +7464,11 @@ function readDownloadDataDSPMulti(wbsD){
 
         const ws = wb.Sheets[targetSheet];
         const allRows = XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false});
-        const headers = allRows[targetHeaderRow].map(h=>String(h).trim());
+        const v2Plan = _dlDetectV2HeaderPlan(allRows);
+        const isV2 = !!(v2Plan && v2Plan.headerRowIndex === targetHeaderRow);
+        const headers = isV2 ? _dlPlanHeaders(v2Plan)
+            : allRows[targetHeaderRow].map(h=>String(h).trim());
+        const dataStartRow = isV2 ? v2Plan.dataStartIndex : targetHeaderRow + 1;
         const liColIdx = headers.findIndex(h=>h.toLowerCase().includes('line name'));
         const orderColIdx = headers.findIndex(h=>
             h.toLowerCase().includes('order name') || h === 'Order name - (READ ONLY)');
@@ -7243,13 +7483,17 @@ function readDownloadDataDSPMulti(wbsD){
         const fileLis = [];
         let fileIoName = '';
 
-        for(let i=targetHeaderRow+1; i<allRows.length; i++){
+        for(let i=dataStartRow; i<allRows.length; i++){
             const row = allRows[i];
             const liName = row[liColIdx] ? String(row[liColIdx]).trim() : '';
             if(!liName || junkPattern.test(liName)) continue;
 
             const obj = { __LI_NAME__: liName };
-            headers.forEach((h,idx)=>{ if(h) obj[h] = row[idx]!==undefined ? String(row[idx]).trim() : ''; });
+            if(isV2){
+                Object.assign(obj, _dlV2RowObject(v2Plan, row, targetSheet, i));
+            } else {
+                headers.forEach((h,idx)=>{ if(h) obj[h] = row[idx]!==undefined ? String(row[idx]).trim() : ''; });
+            }
 
             // Order名からIO名を取得
             if(orderColIdx !== -1 && !fileIoName){
@@ -7261,6 +7505,8 @@ function readDownloadDataDSPMulti(wbsD){
             obj.__FILE_D__    = fileName;
 
             liMap[liName] = obj;
+            if(!liRows[liName]) liRows[liName] = [];
+            liRows[liName].push(obj);
             fileLis.push({ name:liName, status:obj['Active/Inactive']||'' });
 
             // ioDownloadMapに追加
@@ -7273,7 +7519,7 @@ function readDownloadDataDSPMulti(wbsD){
         files.push({ fileName, sheet:targetSheet, liCount:fileLis.length, lis:fileLis, ioName:fileIoName });
     });
 
-    return { liMap, files, ioDownloadMap };
+    return { liMap, liRows, files, ioDownloadMap };
 }
 
 // ===== DSP用セグメントsheet解析 =====
@@ -9132,44 +9378,79 @@ function _getSettingValForCol(key, sRow){
 }
 
 // ===== マッチング（IO名優先ロジック追加） =====
-function matchAndCompareDSP(settingData, downloadMap, system){
+function matchAndCompareDSP(settingData, downloadMap, system, downloadRows){
     const results=[];
+    // 2026-12-21: 同一LI名が複数行/複数Orderに存在する場合に黙って上書きしない。
+    // 同名が複数ある場合だけ、既存の親Order解決（_buildOrderResolution/_buildLiResolution）で一意に絞る。
+    const allDlRows = [];
+    Object.keys(downloadRows || {}).forEach(name => {
+        (downloadRows[name] || []).forEach(row => allDlRows.push({ name, row }));
+    });
+    if(!allDlRows.length && downloadMap){
+        Object.keys(downloadMap).forEach(name => allDlRows.push({ name, row:downloadMap[name] }));
+    }
+    const hasDup = Object.keys(downloadRows || {}).some(n => (downloadRows[n] || []).length > 1);
+    const orderResolution = hasDup ? _buildOrderResolution(settingData, allDlRows) : null;
+    const liResolution = hasDup ? _buildLiResolution(settingData, allDlRows, orderResolution) : null;
+
     for(const sRow of settingData){
         const liName=sRow.__LI_NAME__;
+        const liKey=_dspLiNameKey(liName);
         const ioName=sRow.__IO_NAME__||'';
-        let dRow=null, matchedName=liName;
+        let dRow=null, matchedName=liName, orderAmbiguous=false, orderNote='';
 
-        // ① 同名完全一致
-        if(downloadMap[liName]) dRow=downloadMap[liName];
+        // ① 同名完全一致（設定表の改行以降の旧名メモは照合キーから除外）
+        const exactRows = allDlRows.filter(x => _dspLiNameKey(x.name) === liKey);
+        if(exactRows.length === 1){
+            dRow = exactRows[0].row;
+            matchedName = exactRows[0].name;
+        } else if(exactRows.length > 1){
+            const resolved = liResolution ? liResolution.get(sRow) : null;
+            if(resolved && resolved.dRow){
+                dRow = resolved.dRow;
+                matchedName = resolved.matchedName || liName;
+            } else {
+                orderAmbiguous = true;
+                orderNote = (resolved && resolved.note) || '同一LI名が複数あります';
+            }
+        }
+
+        const isFuzzyKey = name => {
+            const nl=_dspLiNameKey(name).toLowerCase(), ll=liKey.toLowerCase();
+            if(!nl || !ll) return false;
+            return nl===ll ||
+                (nl.includes(ll)&&ll.length/nl.length>0.7) ||
+                (ll.includes(nl)&&nl.length/ll.length>0.7);
+        };
+        const pickFuzzy = candidateNames => {
+            const uniq = [...new Set(candidateNames)];
+            const fuzzy = uniq.find(isFuzzyKey);
+            if(!fuzzy) return false;
+            const hits = allDlRows.filter(x => x.name === fuzzy);
+            if(hits.length === 1){
+                dRow = hits[0].row; matchedName = hits[0].name; return true;
+            }
+            const resolved = liResolution ? liResolution.get(sRow) : null;
+            if(resolved && resolved.dRow){
+                dRow = resolved.dRow; matchedName = resolved.matchedName || fuzzy; return true;
+            }
+            orderAmbiguous = true;
+            orderNote = (resolved && resolved.note) || `同名の候補が複数あります（${fuzzy}）`;
+            return true;
+        };
 
         // ② IO名でスコープを絞って検索
-        if(!dRow && ioName){
-            const scopedNames = Object.keys(downloadMap).filter(n=>{
-                const d = downloadMap[n];
-                return (d.__IO_NAME_D__ && d.__IO_NAME_D__.includes(ioName)) ||
-                       (ioName && d.__IO_NAME_D__ && ioName.includes(d.__IO_NAME_D__));
-            });
-            const fuzzy = scopedNames.find(n=>{
-                const nl=n.toLowerCase(), ll=liName.toLowerCase();
-                if(nl===ll) return true;
-                if(nl.includes(ll)&&ll.length/nl.length>0.7) return true;
-                if(ll.includes(nl)&&nl.length/ll.length>0.7) return true;
-                return false;
-            });
-            if(fuzzy){ dRow=downloadMap[fuzzy]; matchedName=fuzzy; }
+        if(!dRow && !orderAmbiguous && ioName){
+            const scopedNames = allDlRows
+                .filter(x => (x.row.__IO_NAME_D__ && x.row.__IO_NAME_D__.includes(ioName)) ||
+                             (ioName && x.row.__IO_NAME_D__ && ioName.includes(x.row.__IO_NAME_D__)))
+                .map(x => x.name);
+            pickFuzzy(scopedNames);
         }
 
         // ③ 全体からファジー検索（フォールバック）
-        if(!dRow){
-            const dlNames=Object.keys(downloadMap);
-            const fuzzy=dlNames.find(n=>{
-                const nl=n.toLowerCase(), ll=liName.toLowerCase();
-                if(nl===ll) return true;
-                if(nl.includes(ll)&&ll.length/nl.length>0.7) return true;
-                if(ll.includes(nl)&&nl.length/ll.length>0.7) return true;
-                return false;
-            });
-            if(fuzzy){ dRow=downloadMap[fuzzy]; matchedName=fuzzy; }
+        if(!dRow && !orderAmbiguous){
+            pickFuzzy(allDlRows.map(x => x.name));
         }
 
         const found=!!dRow;
@@ -9204,6 +9485,7 @@ function matchAndCompareDSP(settingData, downloadMap, system){
                 status: skipReason ? 'skip' : result === true ? 'match' : result === false ? 'mismatch' : 'review',
             };
         });
+        const adapterWarnings = _dlAdapterWarnings(dRow || null);
         results.push({
     liName,
     __IO_NAME__:sRow.__IO_NAME__||'',
@@ -9211,13 +9493,16 @@ function matchAndCompareDSP(settingData, downloadMap, system){
     __FILE_S__:sRow.__FILE_S__||'',
     found,
     matchedName:dRow?matchedName:null,
+    orderAmbiguous:orderAmbiguous,
+    orderNote:orderNote,
     matchedIOName:dRow?(dRow.__IO_NAME_D__||''):'',
     matchedFileD:dRow?(dRow.__FILE_D__||''):'',
     isPause:dRow?(dRow['Active/Inactive']||'').toLowerCase()==='pause':null,
     activeStatus:dRow?dRow['Active/Inactive']:'',
     colResults,
     mismatchCount:colResults.filter(c=>c.result===false).length,
-    needsReview:colResults.some(c=>c.result===null && !c.skipReason
+    coverageWarnings:adapterWarnings,
+    needsReview:adapterWarnings.length > 0 || colResults.some(c=>c.result===null && !c.skipReason
         && (_hasAmazonMeaningfulValue(c.dVal) || _hasAmazonMeaningfulValue(c.note))),
     // ★ sRowから差異情報を引き継ぐ
     __audience_diff__:      sRow.__audience_diff__      || '',
@@ -9713,14 +9998,15 @@ function renderScResult(executionCase){
     // ★ 設定表と完全一致しないLIを「寄存」候補に。
     //    items の matchedName（後台側の実際のLI名）も除外対象に含める。
     //    ファジーマッチで設定表のLI名≠後台LI名でもマッチできたケースを考慮
-    const settingNames=new Set(items.map(i=>i.liName));
-    items.forEach(i=>{ if(i.matchedName) settingNames.add(i.matchedName); });
+    const settingNames=new Set();
+    items.forEach(i=>{ if(i.liName){ settingNames.add(i.liName); settingNames.add(_dspLiNameKey(i.liName)); } });
+    items.forEach(i=>{ if(i.matchedName){ settingNames.add(i.matchedName); settingNames.add(_dspLiNameKey(i.matchedName)); } });
     const kissonLIs=[];
     const downloadOnlyItems=[];
     const JUNK_PATTERN=/Follow instructions|Choose from|Don't delete|READ ONLY|informational|Use letters|Enter a number|Leave blank|Choose from dropdown/i;
     if(downloadData){
         Object.entries(downloadData).forEach(([liName,dRow])=>{
-            if(settingNames.has(liName)) return;
+            if(settingNames.has(liName) || settingNames.has(_dspLiNameKey(liName))) return;
             if(JUNK_PATTERN.test(liName)) return;
             const startRaw=dRow['Line start date']||'';
             let startDate=null;
