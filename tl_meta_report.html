@@ -1990,8 +1990,13 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       let any = false;
       for (let c = 0; c < stdHeaders.length; c++) {
         const v = row.cells[map[c]];
-        vals.push(v && v.t !== 'empty' && v.v !== '' && v.v !== null ? v : null);
-        if (v && v.t !== 'empty' && v.v !== '' && v.v !== null) {
+        // REV2：YKK の RAW は空セルが「空文字の共有文字列」で入っている列がある。
+        //   人工版 RD も空文字セルとして転記しているため、YKK だけは空文字セルを保持する。
+        const isEmptyV = !v || v.t === 'empty' || v.v === '' || v.v === null;
+        if (!isEmptyV) vals.push(v);
+        else if (O.preserveEmptyStr && v && v.t === 's' && v.v === '') vals.push(v);
+        else vals.push(null);
+        if (!isEmptyV) {
           any = true;
           if (v.t === 'n') stat[c].num++;
           else if ((v.t === 's' || v.t === 'str') && numFromText(v.v) !== null) stat[c].ntxt++;
@@ -2140,6 +2145,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     report.template = {
       kind: TPL.kind, reportSheet: TPL.reportSheet, label: TPL.label,
       classifyCol: TPL.classifyCol, dayCell: TPL.dayCell,
+      reachCell: TPL.reachCell || 'D5',
       aliases: TPL.aliases, blockTitles: TPL.blockTitles,
     };
     step(`FMT：${order.join(' / ')}`);
@@ -2179,6 +2185,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       aliases: TPL.aliases || {},
       strictFields: TPL.strictFields || [],
       rawName: rawNameOf[k] || '',
+      preserveEmptyStr: TPL.kind === 'ykk',
     });
     const A = {
       daily: alignRaw(raws.daily, rdheaders[RD_DAILY], plans.daily, alignOpt('daily')),
@@ -2441,8 +2448,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       });
       // NO19 ③：IG の RAW はレポート開始日/終了日を「2026-09-01」の十文字テキストで持たせる
       //   （並べ替え・期間判定・行数計算は従来どおり内部で日付として扱う）。
+      // REV2：YKK も人工版の RAW 転記が ISO テキスト日付（2026-09-04）なので同じ扱いにする。
       const TEXT_DATE_COLS = new Set();
-      if (TPL.kind === 'ig') {
+      if (TPL.kind === 'ig' || TPL.kind === 'ykk') {
         hdrs.forEach((h, i) => {
           const kk = normKey(h);
           if (kk === normKey('レポート開始日') || kk === normKey('レポート終了日')) TEXT_DATE_COLS.add(i + 1);
@@ -2474,6 +2482,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
           if (v.t === 'n') { line[c] = v.v; continue; }
           if (v.t === 'b') { line[c] = v.v ? 1 : 0; continue; }
           const txt = String(v.v == null ? '' : v.v);
+          if (txt === '' && TPL.kind === 'ykk' && v.t === 's') { line[c] = { sst: sstMgr.idx('') }; continue; }
           line[c] = txt === '' ? null : { sst: sstMgr.idx(txt) };
         }
         return line;
@@ -2522,9 +2531,18 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     rdLastRow[RD_PLACE] = 1 + A.place.dataRows.length;
     let refShift = 0, rangeGrow = 0;
     const paramTargets = [];
+    // REV2 guard：セルの式テキスト（<f> の中身をデコード）と、FQ 式（H 列参照の除算式。例 C7/H7）の判定。
+    const formulaOfCell = (sheetXml, ref) => {
+      const cm = new RegExp('<c r="' + ref + '"[^>]*?(?:/>|>([\\s\\S]*?)<\\/c>)').exec(sheetXml);
+      if (!cm || !cm[1]) return '';
+      const fm = /<f\b[^>]*>([\s\S]*?)<\/f>/.exec(cm[1]);
+      return fm ? decodeXml(fm[1]) : '';
+    };
+    const isFqFormulaRefH = f => /^\s*=?\s*\$?[A-Z]{1,3}\$?\d+\s*\/\s*\$?H\$?\d+\s*$/i.test(String(f || ''));
     for (let pi = 0; pi < REPORT_SHEETS.length; pi++) {
       const pageName = REPORT_SHEETS[pi];
       let xml = await part(zip, parts.get(pageName));
+      const xmlOrig = xml;   // REV2 guard：書き込み前の FMT 原文（D5 の既存式判定に使う）
       xml = rewriteFormulaTexts(xml, t => { const o = transformFormula(t, fnDel); if (o !== t) refShift++; return o; });
       // NO18-FIX1 ②：固定上限（$1:$9922 など）を実データ末行まで拡張する
       xml = rewriteFormulaTexts(xml, t => { const r = extendRDRanges(t, rdLastRow); rangeGrow += r.count; return r.text; });
@@ -2535,6 +2553,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       const isNikkei = TPL.kind === 'nikkei';
       const isG = isNikkei && pi === 0;
       const isN = isNikkei && pi === 1;
+      const isYkk = TPL.kind === 'ykk';
       // NO23 ③：実際に書いた「シート!セル」を記録する（画面の表示はここから作る）
       const put = (key, cell, inner, attrs) => {
         xml = setCellRaw(xml, cell, inner, attrs);
@@ -2548,7 +2567,22 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         put('margin', 'G4', `<v>${params.margin}</v>`);
         put('budget', 'A5', `<v>${params.budget}</v>`);
       }
-      if (isG || !isNikkei) put('reach', 'D5', `<v>${params.reach}</v>`);
+      if (isG || (!isNikkei && !isYkk)) {
+        // REV2 guard (2026-12-23)：YKK 型の疑いがある不完全テンプレート（Reach 列ヘッダ欠落や
+        //   FQ 構造が YKK 判定に至らない）でも、D5 に既存の FQ 式（例 =C7/H7＝H 列参照の除算式）が
+        //   ある場合は通常 Meta として D5 を上書きしない（既存式を壊さない）。
+        //   判定は「D5 が H 列参照の除算式そのもの」のときだけ。顧客名・任意の式では判定しない。
+        const fD5 = formulaOfCell(xmlOrig, 'D5');
+        if (isFqFormulaRefH(fD5)) {
+          report.fqGuards = report.fqGuards || [];
+          report.fqGuards.push({ sheet: pageName, cell: 'D5', formula: fD5 });
+          warn(`YKK 型の疑い：${pageName}!D5 には既存の FQ 式（=${fD5}）があるため、Reach（${params.reach}）で上書きしていません。FMT の Reach 列ヘッダと FQ 構造を確認してください（D5 は FMT の式のままです）。`);
+        } else {
+          put('reach', 'D5', `<v>${params.reach}</v>`);
+        }
+      }
+      // REV2：YKK の人工 Reach は H7（D5 は FMT の FQ 式 =C7/H7 をそのまま残す）
+      if (isYkk) put('reach', TPL.reachCell || 'H7', `<v>${params.reach}</v>`);
       pageXml[pageName] = xml;
       if (PAGES[pi] !== pageName) { /* 名前変更は buildAllMulti 側で行う */ }
     }
@@ -2562,7 +2596,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     report.paramTargets = paramTargets;
     step(`${REPORT_SHEETS.join(' / ')}：RD 引用平移 ${refShift} 个公式 / 参数 ${TPL.kind === 'nikkei'
       ? `G!B2=CP・G!D5=Reach・N!A5=予算・N!G4=${params.margin}（G!A5 は FMT の式のまま）`
-      : `B2=CP A5=予算 D5=Reach G4=${params.margin}`}`);
+      : (TPL.kind === 'ykk'
+        ? `B2=CP A5=予算 H7=Reach G4=${params.margin}（D5 は FMT の FQ 式のまま）`
+        : `B2=CP A5=予算 D5=Reach G4=${params.margin}`)}`);
 
     // ---- NO18 ②：日付の起点（和光 誘導目的） ----
     //   A11 に「日別 RAW の最早レポート開始日」を書く。A12 以降は FMT の +1 式（A11+1）をそのまま使う。
@@ -2676,8 +2712,21 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     return { rows: out, adI, setI, cpI, sdI };
   }
 
+  // REV2：YKK の人工版は日本語順（ICU ja。濁点は一次比較で区別しない：ドイツ(どいつ) < トルコ(とるこ)）。
+  //   通常 Meta／和光／IG 等は従来の sortExcelLike を維持する（既存回帰を変えない）。
+  function sortYkk(arr) {
+    try {
+      const col = new Intl.Collator('ja');
+      return arr.slice().sort((a, b) => {
+        const d = col.compare(a, b);
+        return d !== 0 ? d : (a < b ? -1 : a > b ? 1 : 0);
+      });
+    } catch (e) { return sortExcelLike(arr); }
+  }
+  function sortByKind(arr, kind) { return kind === 'ykk' ? sortYkk(arr) : sortExcelLike(arr); }
+
   // 合格広告（■クリエイティブ の A 列）＝広告名ごとの明細に非ゼロ指標があるもの
-  function computeAds(A, rdheaders, CP, metricOf, minD, maxD) {
+  function computeAds(A, rdheaders, CP, metricOf, minD, maxD, kind) {
     const { rows, adI, setI } = dailyRowsOf(A, rdheaders, CP, minD, maxD);
     const mc = metricOf.daily;
     const order = [];
@@ -2694,12 +2743,12 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (!adsetOf.has(ad)) adsetOf.set(ad, new Set());
       adsetOf.get(ad).add(st || '(未設定)');
     }
-    return { ads: sortExcelLike(order), adsetOf };
+    return { ads: sortByKind(order, kind), adsetOf };
   }
 
   // NO15 ②：合格広告セット（■セグメント レポート の A 列）＝広告セット名「自身」の明細で判定。
   //   同じ CR が A 組にあって B 組が全ゼロ、なら B 組は残さない（合格広告の親を引き継がない）。
-  function computeSets(A, rdheaders, CP, metricOf, minD, maxD) {
+  function computeSets(A, rdheaders, CP, metricOf, minD, maxD, kind) {
     const { rows, setI } = dailyRowsOf(A, rdheaders, CP, minD, maxD);
     const mc = metricOf.daily;
     const order = [];
@@ -2712,13 +2761,13 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (!nz) continue;
       seen.add(st); order.push(st);
     }
-    return { adsets: sortExcelLike(order) };
+    return { adsets: sortByKind(order, kind) };
   }
 
   // NO17 ②：報告期間内の業務指標が全ゼロだったため Meta に載らなかった名称を集める。
   //   指令の定義：AD＝広告セット名／CR＝広告名。空名称は数えない。重複は除く。
   //   「期間内に行がある」かつ「その行すべてがゼロ」のものだけを対象にする（期間外は対象外）。
-  function computeOmitted(A, rdheaders, CP, metricOf, minD, maxD) {
+  function computeOmitted(A, rdheaders, CP, metricOf, minD, maxD, kind) {
     const { rows, adI, setI } = dailyRowsOf(A, rdheaders, CP, minD, maxD);
     const mc = metricOf.daily;
     const setHas = new Map(), adHas = new Map();
@@ -2730,7 +2779,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (st) setHas.set(st, !!setHas.get(st) || nz);
       if (ad) adHas.set(ad, !!adHas.get(ad) || nz);
     }
-    const zero = m => sortExcelLike([...m.keys()].filter(k => !m.get(k)));
+    const zero = m => sortByKind([...m.keys()].filter(k => !m.get(k)), kind);
     return { ad: zero(setHas), cr: zero(adHas) };   // ad=広告セット名 / cr=広告名
   }
 
@@ -2827,6 +2876,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     wako: { zh: '和光案件', ja: '和光案件' },
     ig: { zh: 'IGフォロワー施策', ja: 'IGフォロワー施策' },
     nikkei: { zh: '日本経済新聞社案件', ja: '日本経済新聞社案件' },
+    ykk: { zh: 'YKK案件（Reach=H7）', ja: 'YKK案件（Reach=H7）' },
   };
 
   // NO20：日経専用 FMT（G表記／N表記 の 2 頁）。
@@ -2932,6 +2982,44 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
   const normHdr = s => String(s == null ? '' : s).replace(/[\s\u3000]/g, '');
 
+  // REV2 (2026-12-23)：YKK 型 FMT の判定。顧客名・ファイル名・レポート名ではなく構造で見る。
+  //   ① 日別ブロックの列ヘッダに Reach 列があり、B=Cost / C=Impression / D=Click が揃う
+  //   ② パラメータ見出し行（A=Budget）の次行の FQ セル（D）が H7 を参照する式（例 =C7/H7）
+  //   通常 Meta／和光／IG／日経の FMT は Reach 列を持たない（実測）ので誤判定しない。
+  async function detectYKK(zip, parts, reportSheet, sst) {
+    try {
+      const xml = await T.part(zip, parts.get(reportSheet));
+      const rows = firstRows(xml, 14);
+      let markerIdx = -1;
+      for (let i = 0; i < rows.length; i++) {
+        const a = T.cellsOf(rows[i]).find(c => c.col === 'A');
+        if (a && T.cellTextOf(a, sst).trim().startsWith('■デイリーレポート')) { markerIdx = i; break; }
+      }
+      if (markerIdx < 0 || markerIdx + 1 >= rows.length) return null;
+      const hdr = rows[markerIdx + 1];
+      const hdrMap = {};
+      let reachCol = '';
+      for (const c of T.cellsOf(hdr)) {
+        const tx = T.cellTextOf(c, sst);
+        hdrMap[c.col] = tx;
+        if (!reachCol && /^(reach|リーチ)$/i.test(normHdr(tx))) reachCol = c.col;
+      }
+      if (!reachCol) return null;
+      if (!/^cost$/i.test(normHdr(hdrMap.B || '')) || !/^impression$/i.test(normHdr(hdrMap.C || '')) || !/^click$/i.test(normHdr(hdrMap.D || ''))) return null;
+      const aText = row => { const a = T.cellsOf(row).find(c => c.col === 'A'); return a ? T.cellTextOf(a, sst).trim() : ''; };
+      let budgetRow = 0;
+      for (const row of rows) if (aText(row) === 'Budget') { budgetRow = row.r; break; }
+      if (!budgetRow) return null;
+      const paramRow = rows.find(r => r.r === budgetRow + 1);
+      if (!paramRow) return null;
+      const fq = T.cellsOf(paramRow).find(c => c.col === 'D');
+      const fqF = fq ? (T.cellFormulaText(fq) || '') : '';
+      // 関数版 FMT は =C7/H7、非関数版（値化後）は =C6/H6。どちらも Reach 列 H を参照する。
+      if (!/H\d+/i.test(fqF)) return null;
+      return { reachCol, reachCell: 'H7', fqCell: 'D' + (budgetRow + 1), fqFormula: fqF };
+    } catch (e) { return null; }
+  }
+
   // IG 判定（レポート頁の見出し＋日別 RAW の表頭）
   async function detectIG(zip, parts, reportSheet, sst) {
     try {
@@ -2964,12 +3052,21 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (!hasRD) {
       const missing = RD_SHEETS.filter(n => !parts.has(n));
       const onlyReport = (hasMeta || hasWako) && !hasRD;
-      return fail(onlyReport ? 'NO_RAW_SHEETS' : 'NOT_FMT', {
+      const fr = fail(onlyReport ? 'NO_RAW_SHEETS' : 'NOT_FMT', {
         sheets: names,
         reportSheet: hasWako ? WAKO : (hasMeta ? META : null),
         missing,
         hint: onlyReport ? 'NON_FUNC_TEMPLATE' : '',
       });
+      // REV2：非関数版（RAW 無し）でも YKK 型を判定して paramSites（Reach=H6）に使えるようにする
+      if (onlyReport && hasMeta) {
+        try {
+          const sst0 = await readSst(zip);
+          const yk0 = await detectYKK(zip, parts, META, sst0);
+          if (yk0) { fr.kind = 'ykk'; fr.reachCell = 'H7'; fr.ykk = yk0; }
+        } catch (e) { /* noop */ }
+      }
+      return fr;
     }
 
     let kind = null, reportSheet = null;
@@ -2998,9 +3095,14 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
     // 通常 Meta の見た目でも、IG の見出しが揃っていれば IG を優先する
     let ig = null;
+    let ykk = null;
     if (kind === 'meta') {
       ig = await detectIG(zip, parts, reportSheet, sst);
       if (ig) kind = 'ig';
+    }
+    if (kind === 'meta') {
+      ykk = await detectYKK(zip, parts, reportSheet, sst);
+      if (ykk) kind = 'ykk';
     }
 
     const cc = await classifyColOf(zip, parts);
@@ -3020,6 +3122,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       dayCell: kind === 'wako' ? 'A11' : null,
       hasAdBlocks: kind !== 'wako',
       nikkei: kind === 'nikkei' ? { g: NIKKEI_G, n: NIKKEI_N } : null,
+      // REV2：YKK は人工 Reach の書き込み先が H7（D5 は FQ 式のまま）
+      reachCell: kind === 'ykk' ? 'H7' : 'D5',
+      ykk: ykk || null,
       ig: ig || null,
       blockTitles: titles,
       sheets: names,
@@ -6773,21 +6878,41 @@ async function computePlan(zip, ev, metaCells, rawCells, sst) {
     const dec = allZero ? 'KEEP' : (r < firstNZ || r > lastNZ ? 'DELETE' : 'KEEP');
     if (dec === 'DELETE' && !isReportPeriodDailyDate(r)) { delRows.add(r); dd.dailyB.push(r); }
   }
+  // REV2 (2026-12-23)：掲載面×広告の親行（配置グループ行）を配置名の固定一覧だけで判定すると、
+  //   一覧に無い配置名（例：Facebookプロフィールフィード）の親行が子行扱いになり、
+  //   その非ゼロ値が直前の全ゼロ親行の groupHasData を立ててしまう。
+  //   生成側 readPlaceAdGroups と同じく、B 列が SUM( で始まる式の行を構造で親行と確認する
+  //   （配置名のハードコード・行番号・色・案件名には依存しない）。
+  function isPlacementParentRow(r) {
+    const cell = metaCells.cells.get('B' + r);
+    if (!cell) return false;
+    const fm = /<f\b[^>]*?(?:\/>|>([\s\S]*?)<\/f>)/.exec(cell.inner);
+    if (!fm || fm[1] === undefined) return false;
+    return /^SUM\(/i.test(decodeXml(fm[1]).trim());
+  }
+  const isPlacementGroup = (r, label) => PLACEMENTS.has(label) || isPlacementParentRow(r);
+  // 親行を削除してよいのは「有効な子行が残っていない」かつ「親行自身の有効業務指標もすべて 0／空」のときだけ。
+  //   派生列の "-"・空文字は mrRowMetricDecision が無視する。エラー値・非ゼロ値があれば残す。
+  const closePlacementGroup = (groupRow, groupHasData) => {
+    if (groupRow > 0 && !groupHasData && mrRowMetricDecision(groupRow) === 'DELETE') {
+      delRows.add(groupRow); dd.sectionC.push(groupRow);
+    }
+  };
   for (const s of sections) {
     if (s === daily) continue;
     if (s.title.includes('掲載面×広告')) {
       let groupRow = 0, groupHasData = false;
       for (const r of s.dataRows) {
         const label = aText(r);
-        if (PLACEMENTS.has(label)) {
-          if (groupRow > 0 && !groupHasData) { delRows.add(groupRow); dd.sectionC.push(groupRow); }
+        if (isPlacementGroup(r, label)) {
+          closePlacementGroup(groupRow, groupHasData);
           groupRow = r; groupHasData = false;
         } else if (qualifiedAds.has(label) || mrRowType(label) === 'DATA') {
           if (mrRowMetricDecision(r) === 'DELETE') { delRows.add(r); dd.sectionC.push(r); }
           else groupHasData = true;
         }
       }
-      if (groupRow > 0 && !groupHasData) { delRows.add(groupRow); dd.sectionC.push(groupRow); }
+      closePlacementGroup(groupRow, groupHasData);
     } else {
       const isAdSection = s.title.includes('掲載面×広告') || s.title.includes('クリエイティブ');
       const isAdsetSection = s.title.includes('セグメント');
@@ -6852,8 +6977,9 @@ async function computePlan(zip, ev, metaCells, rawCells, sst) {
   // NO29：視聴目的の案件は Click が全期間 0 になり、CPC も 0／空白／#DIV/0! になる。
   //   この 2 指標は業務上必要な列なので、値に関係なく残す（物理列は書かず指標名で判定）。
   // NO30：CTR は保護対象から外し、元の全ゼロ列判定に戻す（0・空白なら従来どおり削除）。
+  // REV2：YKK は H 列が Reach（詳細値）。全ゼロでも削除しない（既存型に Reach 列は無い）。
   const KEEP_METRIC_KEYS = new Set(['click', 'clicks', 'linkclick', 'linkclicks', 'リンククリック',
-    'cpc', 'クリック単価', 'costperclick']);
+    'cpc', 'クリック単価', 'costperclick', 'reach', 'リーチ']);
   function metricNameKey(raw) {
     return String(raw == null ? '' : raw).normalize('NFKC')
       .replace(/[（(][^（）()]*[）)]/g, '')   // 「CPC (Meta)」「CTR（リンク）」等の補足は落とす
@@ -7155,7 +7281,52 @@ function restoreSummaryFormulas(sheetXml, plan, ev, stats, origXml, opts) {
   }
   const costCol = labelCol['Cost'], remainCol = labelCol['Remaining'],
         reachCol = labelCol['Reach'], fqCol = labelCol['FQ'];
-  if (!costCol || !reachCol) { info.note = 'Cost/Reach の見出しがありません'; return { xml: sheetXml, info }; }
+  // REV2：YKK は Reach が「サマリ Total 行の H 列（人工入力）」にあり、パラメータ見出し行に Reach が無い。
+  //   ヘッダ行に Reach 列があり、FQ セルが H7 を参照している配置を YKK として扱う。
+  let reachHdrCol = '';
+  for (let c = 1; c <= plan.funcLastCol; c++) {
+    if (plan.delCols.has(c)) continue;
+    const h = txt(numCol(c) + hdrOrig);
+    if (/^(reach|リーチ)$/i.test(String(h || '').replace(/[\s\u3000]/g, ''))) { reachHdrCol = numCol(c); break; }
+  }
+  const reachHdrMap = reachHdrCol ? numCol(plan.colMap(colNum(reachHdrCol))) : '';
+  const isYkkLayout = !reachCol && !!reachHdrCol && !!fqCol && !!impCol;
+  if (!costCol || (!reachCol && !isYkkLayout)) { info.note = 'Cost/Reach の見出しがありません'; return { xml: sheetXml, info }; }
+
+  // 数式内の同一シート参照（$ 付きを含む）を行削除後の行番号へ移す（例 C7/H7 → C6/H6）。
+  const shiftFormulaRows = (text, plan) => {
+    let outS = '', last = 0, i = 0; const n = text.length;
+    while (i < n) {
+      const ch = text[i];
+      if (ch === '"' || ch === "'") {
+        let j = i + 1;
+        while (j < n) { if (text[j] === ch) { if (text[j + 1] === ch) { j += 2; continue; } break; } j++; }
+        i = j + 1; continue;
+      }
+      if (ch === '!') { i++; continue; }
+      const prev = i > 0 ? text[i - 1] : '';
+      if (/[A-Za-z0-9_.$]/.test(prev)) { i++; continue; }
+      const m = /^(\$?)([A-Z]{1,3})(\$?)(\d+)/.exec(text.slice(i));
+      if (!m) { i++; continue; }
+      const end = i + m[0].length; const next = end < n ? text[end] : '';
+      if (/[A-Za-z0-9_(]/.test(next) || next === '!') { i = end; continue; }
+      outS += text.slice(last, i) + m[1] + m[2] + m[3] + plan.rowMap(+m[4]);
+      last = end; i = end;
+    }
+    return last ? outS + text.slice(last) : text;
+  };
+  const origCellFormula = ref => {
+    const re = new RegExp('<c r="' + ref + '"[^>]*?(?:/>|>([\\s\\S]*?)<\\/c>)');
+    const m = re.exec(origXml || ''); if (!m) return '';
+    const fm = /<f\b[^>]*>([\s\S]*?)<\/f>/.exec(m[1] || '');
+    return fm ? decodeXml(fm[1]) : '';
+  };
+  const clearCellKeepStyle = (xml, ref) => {
+    const re = new RegExp('<c r="' + ref + '"([^>]*?)(?:/>|>([\\s\\S]*?)<\\/c>)');
+    const m = re.exec(xml); if (!m) return xml;
+    const sm = /\bs="(\d+)"/.exec(m[1] || '');
+    return xml.slice(0, m.index) + '<c r="' + ref + '"' + (sm ? ' s="' + sm[1] + '"' : '') + '/>' + xml.slice(m.index + m[0].length);
+  };
 
   let out = sheetXml;
   const put = (ref, f) => {
@@ -7165,15 +7336,29 @@ function restoreSummaryFormulas(sheetXml, plan, ev, stats, origXml, opts) {
     return r.ok;
   };
 
-  // ① 予算欄：Cost / Remaining / FQ（日経の N 頁は Reach も G 頁参照の式に戻す）
-  put(costCol + paramRow, '<f>' + costCol + dailyTotal + '</f>');
-  if (O.reachFromPage && reachCol) {
-    const q = /^[A-Za-z0-9_\u3040-\u30FF\u3400-\u9FFF]+$/.test(O.reachFromPage) ? O.reachFromPage : "'" + O.reachFromPage + "'";
-    put(reachCol + paramRow, '<f>' + q + '!' + reachCol + paramRow + '</f>');
-  }
-  if (remainCol) put(remainCol + paramRow, '<f>A' + paramRow + '-' + costCol + paramRow + '</f>');
-  if (fqCol && impCol) {
-    put(fqCol + paramRow, '<f>IFERROR(ROUND(' + impCol + sumTotal + '/' + reachCol + paramRow + ',1),&quot;&quot;)</f>');
+  if (isYkkLayout) {
+    // YKK：パラメータ行の H（H4）に残る注記は人工非関数版では消えている（スタイルだけの空セル）
+    if (reachHdrMap && paramRow !== sumTotal) out = clearCellKeepStyle(out, reachHdrMap + paramRow);
+    put(costCol + paramRow, '<f>' + costCol + dailyTotal + '</f>');
+    if (remainCol) put(remainCol + paramRow, '<f>A' + paramRow + '-' + costCol + paramRow + '</f>');
+    if (fqCol) {
+      // 元 FMT の FQ 式（例 D5=C7/H7）を削除後の参照へ移して戻す（D4=C6/H6）
+      const origF = origCellFormula(fqCol + (labelOrig + 1));
+      const shifted = origF ? shiftFormulaRows(origF, plan) : '';
+      const f = shifted ? '<f>' + encodeXml(shifted) + '</f>' : '<f>' + impCol + sumTotal + '/' + reachHdrMap + sumTotal + '</f>';
+      put(fqCol + paramRow, f);
+    }
+  } else {
+    // ① 予算欄：Cost / Remaining / FQ（日経の N 頁は Reach も G 頁参照の式に戻す）
+    put(costCol + paramRow, '<f>' + costCol + dailyTotal + '</f>');
+    if (O.reachFromPage && reachCol) {
+      const q = /^[A-Za-z0-9_\u3040-\u30FF\u3400-\u9FFF]+$/.test(O.reachFromPage) ? O.reachFromPage : "'" + O.reachFromPage + "'";
+      put(reachCol + paramRow, '<f>' + q + '!' + reachCol + paramRow + '</f>');
+    }
+    if (remainCol) put(remainCol + paramRow, '<f>A' + paramRow + '-' + costCol + paramRow + '</f>');
+    if (fqCol && impCol) {
+      put(fqCol + paramRow, '<f>IFERROR(ROUND(' + impCol + sumTotal + '/' + reachCol + paramRow + ',1),&quot;&quot;)</f>');
+    }
   }
 
   // ② サマリ Total 行：実在する指標列（数値の列）を左から共有式で
@@ -7187,6 +7372,17 @@ function restoreSummaryFormulas(sheetXml, plan, ev, stats, origXml, opts) {
     totalCols.push({ orig: c, letter: numCol(plan.colMap(c)) });
   }
   if (totalCols.length) {
+    if (isYkkLayout) {
+      // YKK：人工非関数版と同じく個別式（=B37 など）。H 列は人工 Reach 入力セルの値なので式にしない。
+      const reachOrig = colNum(reachHdrCol);
+      for (const t of totalCols) {
+        if (t.orig === reachOrig) continue;
+        const cellRef = t.letter + sumTotal;
+        const r = cellWithFormula(out, cellRef, '<f>' + t.letter + dailyTotal + '</f>');
+        if (r.ok) { out = r.xml; info.cells.push({ ref: cellRef, formula: t.letter + dailyTotal }); }
+        else info.note += (info.note ? ' / ' : '') + 'セル無し:' + cellRef;
+      }
+    } else {
     // 共有式 1 本（master に ref、slaves は同 si）で書く。和光の宏成品と同じ形。
     //   IG の宏成品は個別式だが、参照先（日別 Total の同列）も値も同一なので、
     //   ここでは和光で実機一致した形に統一する（差は README に明記）。
@@ -7204,6 +7400,7 @@ function restoreSummaryFormulas(sheetXml, plan, ev, stats, origXml, opts) {
         if (r.ok) { out = r.xml; info.cells.push({ ref: cellRef, formula: i === 0 ? t.letter + dailyTotal + '（共有 ' + ref + '）' : '（共有 si=' + si + '）' }); }
         else info.note += (info.note ? ' / ' : '') + 'セル無し:' + cellRef;
       });
+    }
     }
   }
 
@@ -7768,14 +7965,15 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
       daily: A.daily.metric.map((b, i) => (b ? i : -1)).filter(i => i >= 0),
       place: A.place.metric.map((b, i) => (b ? i : -1)).filter(i => i >= 0),
     };
-    const adInfo = T.computeAds(A, rdheaders, CP, metricIdx, minD, maxD);
-    const setInfo = T.computeSets(A, rdheaders, CP, metricIdx, minD, maxD);
+    const kind = (P.report && P.report.template && P.report.template.kind) || 'meta';
+    const adInfo = T.computeAds(A, rdheaders, CP, metricIdx, minD, maxD, kind);
+    const setInfo = T.computeSets(A, rdheaders, CP, metricIdx, minD, maxD, kind);
     const ads = adInfo.ads, adsets = setInfo.adsets;
     report.ads = ads.length; report.adsets = adsets.length;
     // NO15 ④：実名リスト（画面・検証用。ドキュメントには出さない）
     report.lists = { ads: ads.slice(), adsets: adsets.slice() };
     // NO17 ②：期間内全ゼロで載せなかった名称（AD=広告セット名／CR=広告名）
-    report.zeroOmitted = T.computeOmitted(A, rdheaders, CP, metricIdx, minD, maxD);
+    report.zeroOmitted = T.computeOmitted(A, rdheaders, CP, metricIdx, minD, maxD, kind);
     report.period = { start: T.dkey(minD), end: T.dkey(maxD), days: Math.round((maxD - minD) / 86400000) + 1 };
     // NO24 ②：空日期（日別 RAW にデータが無い日）の判定。削除前の RAW 明細と期間から取る。
     //   分表は CP ごと（params.cp）、合算は統一名に置換済みの明細で判定する。
@@ -7807,6 +8005,7 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
     report.textDateCols = P.report.textDateCols || null;   // NO19 ③：テキスト化した日付列
     // NO23 ③：実際に書き込んだ「シート!セル」（画面のラベル・② の明細はこれを使う）
     report.paramTargets = P.report.paramTargets || null;
+    report.fqGuards = P.report.fqGuards || null;   // REV2 guard：D5 既存 FQ 式の保護記録
     report.dayStart = P.report.dayStart || null;
     if (P.report.aliases) report.aliases = P.report.aliases;
     if (P.report.rangeGrow) report.rangeGrow = P.report.rangeGrow;   // NO18-FIX1 ②
@@ -7913,6 +8112,15 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
         const idx = sstMgr.idx(text);
         T.setRowCell(row, 'A', `<v>${idx}</v>`, ' t="s"');
       };
+      // REV2：YKK FMT は未使用の子行に旧広告名が残っている（例：Instagramフィード の 2 枠目）。
+      //   書き込まなかった子行の A を空セル（スタイルのみ）へ戻す。通常 Meta は元から空なので変化なし。
+      const clearLabel = (rowNum) => {
+        const row = rowMap.get(rowNum);
+        if (!row) return;
+        const c = T.cellsOf(row).find(x => x.col === 'A');
+        if (!c || !(/<v>|<f\b/.test(c.inner))) return;
+        row.body = row.body.replace(c.raw, `<c r="A${rowNum}"${c.attrs}/>`);
+      };
       if (B1.creative) {
         for (let i = 0; i < ads.length; i++) { writeLabel(B1.creative.dataFirst + i, ads[i]); labelCount++; }
       }
@@ -7924,6 +8132,9 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
         for (let i = 0; i < list.length; i++) {
           const r = g.adsFirst + i;
           if (r <= g.adsLast) { writeLabel(r, list[i]); labelCount++; }
+        }
+        if (kind === 'ykk') {
+          for (let i = list.length; i <= g.adsLast - g.adsFirst; i++) clearLabel(g.adsFirst + i);
         }
       }
       return sdX.before + T.assembleRows(sdX.rows) + '</sheetData>' + sdX.after;
@@ -11240,6 +11451,8 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
     'p.marginOther': { zh: '其他', ja: 'その他' },
     'p.marginH': { zh: '大于 0 小于 100。20 与 0.2 含义相同', ja: '0 超 100 未満。20 と 0.2 は同じ意味' },
     'p.reach': { zh: 'Reach（{0}!D5）', ja: 'Reach（{0}!D5）' },
+    // REV2：YKK は人工 Reach の書き込み先が H7（D5 は FQ 式のまま）
+    'p.reachCell': { zh: 'Reach（{0}!{1}）', ja: 'Reach（{0}!{1}）' },
     'p.reachH': { zh: '人工输入，不参与 Total 比较', ja: '人手入力。Total 比較の対象外' },
     'p.todoHd': { zh: '从 TODO 粘贴 4 格（グロス予算／マージン／開始日／終了日）', ja: 'TODO から 4 セルを貼り付け（グロス予算／マージン／開始日／終了日）' },
     'p.todoPh': { zh: 'グロス予算　マージン　開始日　終了日 を貼り付け（1 行でも可）', ja: 'グロス予算　マージン　開始日　終了日 を貼り付け（1 行でも可）' },
@@ -11653,10 +11866,11 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
       };
     }
     const g = pages[0];
+    const reachCell = tpl.kind === 'ykk' ? (tpl.reachCell || 'H7') : 'D5';
     return {
       budget: { sheet: g, cell: 'A5' },
       margin: { sheet: g, cell: 'G4' },
-      reach: { sheet: g, cell: 'D5' },
+      reach: { sheet: g, cell: reachCell },
       cp: { sheet: g, cell: 'B2' },
     };
   }
@@ -12844,7 +13058,7 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
       if (lbB) lbB.textContent = t(nk ? 'p.budgetNk' : 'p.budget', sites.budget.sheet);
       if (hB) hB.textContent = t(nk ? 'p.budgetNkH' : 'p.budgetH');
       if (lbM) lbM.textContent = t(nk ? 'p.marginNk' : 'p.margin', sites.margin.sheet);
-      if (lbR) lbR.textContent = t('p.reach', sites.reach.sheet);
+      if (lbR) lbR.textContent = t((state.fmtTpl && state.fmtTpl.kind === 'ykk') ? 'p.reachCell' : 'p.reach', sites.reach.sheet, sites.reach.cell);
       if (nk && !state.nkMarginInit) {
         state.nkMarginInit = true;
         $('pMargin').value = '0.15';
@@ -13419,12 +13633,13 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
 
       if (isSplit) {
         const nodes = [];
+        const sites = paramSites();
         for (const pg of rep.pages) {
           nodes.push(el('div', 'small', '■ ' + short(pg.label)));
           const tg = (pg.paramTargets && pg.paramTargets.length) ? sortT(pg.paramTargets) : sortT([
             { key: 'budget', sheet: pg.label, cell: 'A5', value: pg.params.budget },
             { key: 'margin', sheet: pg.label, cell: 'G4', value: pg.params.margin },
-            { key: 'reach', sheet: pg.label, cell: 'D5', value: pg.params.reach },
+            { key: 'reach', sheet: pg.label, cell: sites.reach.cell, value: pg.params.reach },
             { key: 'cp', sheet: pg.label, cell: 'B2', value: pg.cp, text: pg.cp },
           ]);
           nodes.push(tableOf(tg));
@@ -13437,7 +13652,7 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
         const tg = (rep.paramTargets && rep.paramTargets.length) ? sortT(rep.paramTargets) : sortT([
           { key: 'budget', sheet: sites.budget.sheet, cell: 'A5', value: P.budget },
           { key: 'margin', sheet: sites.margin.sheet, cell: 'G4', value: P.margin },
-          { key: 'reach', sheet: sites.reach.sheet, cell: 'D5', value: P.reach },
+          { key: 'reach', sheet: sites.reach.sheet, cell: sites.reach.cell, value: P.reach },
           { key: 'cp', sheet: sites.cp.sheet, cell: 'B2', value: rep.cp, text: rep.cp },
         ]);
         const nodes = [tableOf(tg), el('div', 'small', t('p2.note'))];
@@ -14618,6 +14833,10 @@ if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.m
     const kind = info && info.tpl && info.tpl.kind;
     if (kind === 'nikkei' && pages.length >= 2) {
       return { budget: { sheet: pages[1], cell: 'A5' }, margin: { sheet: pages[1], cell: 'G4' }, reach: { sheet: pages[0], cell: 'D5' } };
+    }
+    // REV2：YKK は関数版 H7／非関数版（行2削除後）H6 が人工 Reach。D5 は FQ 式。
+    if (kind === 'ykk') {
+      return { budget: { sheet: pages[0], cell: 'A5' }, margin: { sheet: pages[0], cell: 'G4' }, reach: { sheet: pages[0], cell: state.func ? 'H7' : 'H6' } };
     }
     return { budget: { sheet: pages[0], cell: 'A5' }, margin: { sheet: pages[0], cell: 'G4' }, reach: { sheet: pages[0], cell: 'D5' } };
   }
