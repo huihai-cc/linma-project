@@ -5678,6 +5678,37 @@
         const suffixes=keys.map(key=>{ const info=deviceTokenByGroup.get(key); return info ? info.suffix : null; });
         deviceTokenReady.set(name,keys.length>1 && suffixes.every(Boolean) && new Set(suffixes).size===suffixes.length);
       });
+      // 20261224_NO001（5070）：SP(android ios) を含む兄弟は単一デバイスではないため既存 deviceTokenReady が成立せず、
+      // PC グループへ _PC 接尾辞候補が渡らない。deviceTokenReady 自体は変更せず、次の全てを満たす family の
+      // PC グループに限り、既存の接尾辞候補構築（anchor + targeting + '_PC'）へ 'PC' を補う:
+      //   ・同一親 CP・同一 Targeting 名の普通 ADG 兄弟がちょうど 3 件
+      //   ・各兄弟の Targeting 名は実セル来源（行番号・raw 一致）の非空値
+      //   ・各兄弟の row-level デバイスは実セル来源（列名 'デバイス'・行番号・raw 一致）で正規化済み
+      //   ・正規化デバイス集合が厳密に {android,ios} / {pc} / {ctv} の各 1 件（空白・重複・その他なし）
+      // CSV の device 列は対応付けに使わない。exact name / lineage / maximum matching / 同名 scope 規則は下流で不変。
+      const pcDeviceTokenFamily=new Map();
+      deviceTokenFamilies.forEach((keys,name)=>{
+        if(!name || keys.length!==3) return;
+        const members=keys.map(key=>siblings.find(g=>g.key===key));
+        const sets=[];
+        for(const g of members){
+          if(!g) return;
+          const targetSource=g.displayIdentity && g.displayIdentity.sourceRefs && g.displayIdentity.sourceRefs.targetingName;
+          if(!targetSource || !targetSource.rowNumber || String(targetSource.rawValue ?? '')!==name) return;
+          const source=g.sourceRefs && g.sourceRefs.rowDevice;
+          const rawDevice=String(g.fields && g.fields.rowDevice || '');
+          if(!source || source.columnName!=='デバイス' || !source.rowNumber || !rawDevice || String(source.rawValue)!==rawDevice) return;
+          const device=resolveSettingAdGroupDevice(g);
+          if(!device || !device.resolved || !device.device) return;
+          const tokens=String(device.device).split(' ').filter(Boolean);
+          const unique=[...new Set(tokens)];
+          if(!tokens.length || unique.length!==tokens.length) return;
+          sets.push(unique.sort().join(' '));
+        }
+        if(sets.length!==3 || new Set(sets).size!==3) return;
+        if(!['android ios','ctv','pc'].every(value=>sets.includes(value))) return;
+        pcDeviceTokenFamily.set(name,members[sets.indexOf('pc')].key);
+      });
       const sourceRole=g=>{
         const number=String(g.fields && g.fields.targetingNumber || '');
         const family=siblings.filter(s=>number && String(s.fields && s.fields.targetingNumber || '')===number);
@@ -5715,7 +5746,8 @@
         // 確定し重複が無い場合だけ候補にする。M1/M2・通常/DMP は anchor と target の完全一致で分離され、
         // CSV の device 列値や price/status は識別に使わない。
         const deviceTokenInfo=deviceTokenByGroup.get(g.key);
-        const deviceToken=deviceTokenInfo && deviceTokenReady.get(target) ? deviceTokenInfo.suffix : null;
+        const pcFamilyToken=pcDeviceTokenFamily.get(target)===g.key ? 'PC' : null;
+        const deviceToken=deviceTokenInfo && deviceTokenReady.get(target) ? deviceTokenInfo.suffix : pcFamilyToken;
         const suffixes=same.length===1 ? ['', '_CTV','_SPPC','_SP']
           : deviceToken ? ['_'+deviceToken]
           : role ? role==='CTV' ? ['_CTV'] : ['_SPPC','_SP'] : [];
@@ -7881,7 +7913,54 @@
     return null;
   }
 
-  function buildTverGroupNameInput(setting,csv,model,base){
+  // 20261224_NO001（7235）：普通 ADG が同一親 CP に 1 件だけのとき、Device 接尾辞の付与は不要（任意）。
+  // 設定表の構成要素から独立派生した「接尾辞付き完全名」は既存どおり一致とし、加えて
+  // 「接尾辞だけを除いた完全名」も一致とみなす。他のトークン（CP名・期間・CPN訴求・Targeting）は
+  // 既存構成要素の完全一致のみで、省略・別表記は追加しない。CSV 値から期待値を逆算しない。
+  function resolveTverSingleAdGroupDeviceSuffixOptionalMatch(contract,actual){
+    if(!contract || !contract.comparable) return null;
+    const components=contract.components || {};
+    const suffix=String(components.deviceSuffix || '');
+    const expected=String(contract.value || '');
+    const raw=String(actual ?? '');
+    if(!suffix || !expected || !raw) return null;
+    const base=`${components.campaignName}_${components.start}-${components.end}`
+      +(components.appeal ? `_${components.appeal}` : '')
+      +(components.targetingName ? `_${components.targetingName}` : '');
+    if(expected!==`${base}_${suffix}`) return null;
+    if(raw!==base) return null;
+    return { status:'一致', value:base, ruleBasis:'TVER_NO001_SINGLE_ADG_DEVICE_SUFFIX_OPTIONAL' };
+  }
+
+  // 20261224_NO001：単一 ADG 接尾辞任意ルールの適用条件。画面の絞込後ではなく完全なモデルで確認する。
+  //   ・普通 ADG かつ対象の ADG 匹配が matched（comparisonScope 無し・候補一意）
+  //   ・設定表の同一親 CP 配下 ADG が厳密に 1 件（＝この setting 自身）
+  //   ・CSV の同一親 CP 配下 独立 ADG 実体が厳密に 1 件（＝この csv 自身）
+  //   ・親 Campaign の匹配も matched で同じ CSV 親を指す
+  function resolveTverSingleAdGroupSuffixOptionalContext(setting,csv,settingModel,csvTree,matching,match){
+    if(!setting || !csv || !settingModel || !csvTree || !matching || !match) return false;
+    if(setting.level!=='Ad Group' || setting.businessType) return false;
+    if(match.level!=='Ad Group' || match.status!=='matched') return false;
+    if(match.comparisonScopeKey || match.rowLevelComparison || match.logicalGpIdentity) return false;
+    if(!match.csvKey || match.csvKey!==csv.key) return false;
+    const candidateKeys=Array.isArray(match.candidateKeys) ? match.candidateKeys : [];
+    if(candidateKeys.length!==1 || candidateKeys[0]!==csv.key) return false;
+    if(csv.fieldConsensusOnly || csv.matchable===false) return false;
+    if(csv.conflictIssues && csv.conflictIssues.length) return false;
+    const settingSiblings=(settingModel.adGroups || []).filter(g=>g.parentKey===setting.parentKey);
+    if(settingSiblings.length!==1 || settingSiblings[0].key!==setting.key) return false;
+    const csvSiblings=(csvTree.adGroups || []).filter(g=>g.parentKey===csv.parentKey);
+    if(csvSiblings.length!==1 || csvSiblings[0].key!==csv.key) return false;
+    const campaignMatches=(matching.matches || []).filter(m=>m.level==='Campaign' && m.settingKey===setting.parentKey);
+    if(campaignMatches.length!==1) return false;
+    const parentMatch=campaignMatches[0];
+    if(parentMatch.status!=='matched' || parentMatch.comparisonScopeKey || parentMatch.csvKey!==csv.parentKey) return false;
+    const adGroupMatches=(matching.matches || []).filter(m=>m.level==='Ad Group' && m.settingKey===setting.key);
+    if(adGroupMatches.length!==1 || adGroupMatches[0]!==match) return false;
+    return true;
+  }
+
+  function buildTverGroupNameInput(setting,csv,model,base,options){
     const contract=resolveTverGroupNameContract(setting,model),evidence=collectFieldEvidence(csv.rawRows || [],'adgroup_name');
     const actual=String(csvField(csv, 'adGroupName', 'adgroup_name') ?? '');
     const conflict=new Set(evidence.map(s=>String(s.rawValue))).size>1;
@@ -7906,6 +7985,9 @@
       if(tolerance){
         if(tolerance.status==='需确认') Object.assign(input,{comparisonStatus:'需确认',comparable:false,conservativeReason:tolerance.reason,ruleBasis:tolerance.ruleBasis});
         else Object.assign(input,{comparisonStatus:tolerance.status,ruleBasis:tolerance.ruleBasis});
+      }else if(!deviceUpgrade && options && options.singleAdGroupSuffixOptional){
+        const singleAdGroup=resolveTverSingleAdGroupDeviceSuffixOptionalMatch(contract,actual);
+        if(singleAdGroup) Object.assign(input,{settingValue:singleAdGroup.value,comparisonStatus:singleAdGroup.status,ruleBasis:singleAdGroup.ruleBasis});
       }
       delete input.__groupNameComponents;
       delete input.__groupNameDeclaredSuffix;
@@ -9189,7 +9271,10 @@
       const base={ level:match.level, entityKey:setting && setting.key || null, csvEntityKey:csv && csv.key || null, targetName:entityTargetName(setting), reason:match.reasonCode,identityPending:Boolean(csv && (csv.fieldConsensusOnly || match.comparisonScopeKey)) };
       const fallbackCsv=tverA173SingleAdGroupComparisonFallback(match, setting, settingModel, csvTree, parsedCsv.schema.kind);
       if(match.status==='matched' || match.comparisonScopeKey || csv && csv.fieldConsensusOnly){
-        if(match.level==='Ad Group' && setting && csv && !setting.businessType && !hasSurveyScope && !isTverOrdinarySurveySpScopedGp(setting)){inputs.push(buildTverGroupNameInput(setting,csv,settingModel,base,parsedCsv));}
+        if(match.level==='Ad Group' && setting && csv && !setting.businessType && !hasSurveyScope && !isTverOrdinarySurveySpScopedGp(setting)){
+          const singleAdGroupSuffixOptional=resolveTverSingleAdGroupSuffixOptionalContext(setting,csv,settingModel,csvTree,matching,match);
+          inputs.push(buildTverGroupNameInput(setting,csv,settingModel,base,{singleAdGroupSuffixOptional}));
+        }
         if(setting && (setting.businessType==='survey-sp' || setting.businessType==='survey-ctv')){
           buildTverSurveyComparisonInputs(setting,csv,parsedCsv,base).forEach(input=>inputs.push(input));
           return;
