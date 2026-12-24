@@ -1476,7 +1476,7 @@
   // 指示は 100% 列そのもの（結合セルは展開後の同列）にあるものだけをその列の指示として扱い、
   // 他の列の近接文字列から帰属を推定しない。肯定指示のみを採用し、否定語・無関係な説明・
   // 解釈できない記述は「確認不能」として扱う（「セット」の単純部分一致では判定しない）。
-  const TVER_TAG_SET_INSTRUCTION_POSITIVE=/^タグセット(?:のタグ)?(?:を|は|に)?(?:使用|設置|設定|適用)(?:する|します|してください|下さい|あり)?$/;
+  const TVER_TAG_SET_INSTRUCTION_POSITIVE=/^タグセット(?:のタグ)?(?:を|は|に)?(?:使用|設置|設定|適用|入力)(?:する|します|してください|下さい|あり)?$/;
   const TVER_TAG_SET_INSTRUCTION_NEGATIVE=/^タグセット(?:を|は)?(?:使用しない|使用しません|不使用|未使用|使用せず|不要)$/;
   function normalizeTverTagSetInstruction(value){
     return String(value ?? '').replace(/^[\s▼▽■□●○◆◇※＊*・\-ー→↓↑]+/,'').replace(/\s+/g,'');
